@@ -57,19 +57,22 @@ func main() {
 		slog.SetDefault(slog.New(slog.DiscardHandler)) // the report says it all
 		os.Exit(runCheck(os.Stdout))
 	}
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(ctx context.Context) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	// Cancelled once the transports stop, so the scheduler and other workers stop too.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	var backups []string
 	if cfg.OllamaBackupURL != "" {
@@ -124,6 +127,10 @@ func run() error {
 
 	if cfg.DefaultModel == "" {
 		cfg.DefaultModel, err = firstModel(ctx, llm, wake, 10*time.Second)
+		if errors.Is(err, context.Canceled) {
+			slog.Info("shut down while waiting for ollama")
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -175,6 +182,7 @@ func run() error {
 	slog.Info("starting", "version", version, "config_file", cfg.ConfigFile, "schedules", cfg.Schedules, "tz", time.Local.String(), "transports", len(listeners), "ollama", cfg.OllamaURL, "model", cfg.DefaultModel, "allowed", len(cfg.Allowed()), "summaries", cfg.Summarize, "wake_on_lan", cfg.WakeMAC != nil, "hooks", len(cfg.Hooks))
 	b.StartScheduler(ctx)
 	err = listen(ctx, router, listeners, b.Handle)
+	cancel() // a transport that failed ends the bot: don't wait on a scheduler that would run on
 	b.Wait()
 	if errors.Is(err, context.Canceled) {
 		slog.Info("shut down")

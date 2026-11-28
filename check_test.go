@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,5 +63,17 @@ func TestCheck(t *testing.T) {
 	out.Reset()
 	if code := runCheck(&out); code != 1 || !strings.Contains(out.String(), `✗ config: `) || !strings.Contains(out.String(), `did you mean "number"?`) {
 		t.Fatalf("bad config: exit %d:\n%s", code, out.String())
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	if got := oneLine(errors.New("a\nb\tc   d")); got != "a b c d" {
+		t.Errorf("oneLine = %q, want %q", got, "a b c d")
+	}
+	if got := oneLine(errors.New("  padded  ")); got != "padded" {
+		t.Errorf("oneLine = %q, want %q", got, "padded")
+	}
+	if got := oneLine(errors.New("")); got != "" {
+		t.Errorf("oneLine = %q, want empty", got)
 	}
 }
