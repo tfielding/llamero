@@ -292,7 +292,7 @@ func (b *Bot) notifyScheduleDrop(ctx context.Context, chat string, id int) {
 }
 
 // runSchedule does one scheduled check: asks the model with read-only tools and sends the
-// result, unless it's an "only if" check that found nothing.
+// result, unless it's an "only if" check that found nothing. Every failed run is reported.
 func (b *Bot) runSchedule(ctx context.Context, sender string, id int) {
 	defer func() {
 		b.mu.Lock()
@@ -449,26 +449,19 @@ func (b *Bot) remember(sender, what, answer string, images int) {
 	}
 }
 
-// scheduleFailed tells the user a scheduled check couldn't run, once per run of failures: a
-// frequent check while the Ollama machine sleeps would otherwise message them every time.
+// scheduleFailed tells the user a scheduled check couldn't run, every time it fails, and records
+// why for /schedules.
 func (b *Bot) scheduleFailed(ctx context.Context, sender string, it schedule.Item, reason string) {
-	slog.Warn("scheduled check failed", "id", it.ID, "reason", reason, "already_told", it.Failing)
-	if it.Failing {
-		return
-	}
-	once := it.Next.IsZero()
-	if !once {
+	slog.Warn("scheduled check failed", "id", it.ID, "reason", reason)
+	if !it.Next.IsZero() { // a one-off that's done is removed: nothing to record
 		_ = b.opt.Schedules.Update(sender, func(f *schedule.File) error {
 			if cur, ok := f.Find(it.ID); ok {
-				cur.Failing = true
+				cur.Failing, cur.LastError = true, reason
 			}
 			return nil
 		})
 	}
 	text := fmt.Sprintf("⏰ Schedule %d didn't run: %s.\nTask: %s", it.ID, reason, it.Task)
-	if !once {
-		text += "\nI won't repeat this until it has worked again."
-	}
 	if err := b.send(ctx, sender, response{text: text}); err != nil {
 		slog.Error("send failed", "to", mask.Mask(sender), "err", err)
 	}
@@ -482,7 +475,7 @@ func (b *Bot) scheduleWorked(sender string, it schedule.Item) {
 	slog.Info("scheduled check works again", "id", it.ID)
 	_ = b.opt.Schedules.Update(sender, func(f *schedule.File) error {
 		if cur, ok := f.Find(it.ID); ok {
-			cur.Failing = false
+			cur.Failing, cur.LastError = false, ""
 		}
 		return nil
 	})
@@ -550,7 +543,10 @@ func (b *Bot) schedulesText(sender string, withHelp bool) string {
 		if it.OnlyIf != "" {
 			fmt.Fprintf(&sb, "   only if: %s\n", it.OnlyIf)
 		}
-		if it.Failing {
+		switch {
+		case it.Failing && it.LastError != "":
+			fmt.Fprintf(&sb, "   last run failed: %s\n", it.LastError)
+		case it.Failing:
 			sb.WriteString("   last run failed\n")
 		}
 		switch {

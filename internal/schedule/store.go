@@ -21,16 +21,17 @@ const MaxPerChat = 20
 
 // Item is one schedule.
 type Item struct {
-	ID      int       `json:"id"`
-	When    string    `json:"when"`              // in Spec.Saved form
-	Task    string    `json:"task"`              // what to check, in the user's words
-	OnlyIf  string    `json:"only_if,omitempty"` // report only if this is true; empty = always report
-	Wake    bool      `json:"wake,omitempty"`    // wake the Ollama machine if it's asleep, instead of skipping
-	Paused  bool      `json:"paused,omitempty"`
-	Failing bool      `json:"failing,omitempty"` // the last run failed and the user was told; cleared when one works
-	Created time.Time `json:"created"`
-	LastRun time.Time `json:"last_run,omitzero"`
-	Next    time.Time `json:"next,omitzero"` // zero = no more runs (a one-off that's done)
+	ID        int       `json:"id"`
+	When      string    `json:"when"`              // in Spec.Saved form
+	Task      string    `json:"task"`              // what to check, in the user's words
+	OnlyIf    string    `json:"only_if,omitempty"` // report only if this is true; empty = always report
+	Wake      bool      `json:"wake,omitempty"`    // wake the Ollama machine if it's asleep, instead of skipping
+	Paused    bool      `json:"paused,omitempty"`
+	Failing   bool      `json:"failing,omitempty"`    // the last run failed; cleared when one works
+	LastError string    `json:"last_error,omitempty"` // why the last run failed; cleared when one works
+	Created   time.Time `json:"created"`
+	LastRun   time.Time `json:"last_run,omitzero"`
+	Next      time.Time `json:"next,omitzero"` // zero = no more runs (a one-off that's done)
 }
 
 // Spec reads the item's schedule back.

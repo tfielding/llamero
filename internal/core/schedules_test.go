@@ -188,7 +188,7 @@ func TestMissedRunsAreSkipped(t *testing.T) {
 	}
 }
 
-func TestFailedRunsAreReportedOnce(t *testing.T) {
+func TestFailedRunsAreReportedEveryTime(t *testing.T) {
 	b, m, l, _, ss := setupSchedules(t)
 	addSchedule(t, ss, "every 30m", "Is the garage door open?", "")
 	due := func(after time.Duration) {
@@ -202,7 +202,7 @@ func TestFailedRunsAreReportedOnce(t *testing.T) {
 	due(0)
 	got := reply(t, m)
 	for _, want := range []string{"Schedule 1 didn't run: Ollama is unreachable (connect: connection refused).",
-		"Task: Is the garage door open?", "I won't repeat this until it has worked again."} {
+		"Task: Is the garage door open?"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("message lacks %q:\n%s", want, got)
 		}
@@ -212,13 +212,15 @@ func TestFailedRunsAreReportedOnce(t *testing.T) {
 		t.Fatal("not marked failing")
 	}
 	b.Handle(dm(me, "/schedules"))
-	if got := reply(t, m); !strings.Contains(got, "last run failed") {
+	if got := reply(t, m); !strings.Contains(got, "last run failed: Ollama is unreachable (connect: connection refused)") {
 		t.Errorf("list: %s", got)
 	}
 
-	// Still failing: not reported again.
+	// Still failing: reported again.
 	due(0)
-	expectSilence(t, m)
+	if got := reply(t, m); !strings.Contains(got, "Schedule 1 didn't run: Ollama is unreachable") {
+		t.Errorf("second failure: %s", got)
+	}
 	waitIdle(t, b)
 
 	// Works again: the result is sent and the mark cleared.
