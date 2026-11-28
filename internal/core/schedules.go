@@ -241,6 +241,11 @@ func (b *Bot) dueSchedules(ctx context.Context, now time.Time) {
 			}
 			if late {
 				slog.Warn("scheduled check missed (the bot was down or busy), skipped", "id", it.ID, "was_due", it.Next)
+				text := fmt.Sprintf("⏰ Schedule %d was skipped: it was due at %s, while I was down or busy.\nTask: %s",
+					it.ID, it.Next.In(b.loc()).Format("Mon 2 Jan 15:04"), it.Task)
+				if err := b.send(ctx, chat, response{text: text}); err != nil {
+					slog.Error("send failed", "to", mask.Mask(chat), "err", err)
+				}
 				continue
 			}
 			b.queueSchedule(ctx, chat, it.ID)
@@ -319,6 +324,11 @@ func (b *Bot) runSchedule(ctx context.Context, sender string, id int) {
 		case it.Wake && b.opt.Wake != nil && b.wakeQuietly(ctx):
 		case it.Wake && b.opt.Wake != nil:
 			b.scheduleFailed(ctx, sender, *it, "Ollama is unreachable ("+short(err)+"), and a wake-up didn't bring it online")
+			done()
+			return
+		case b.opt.Wake != nil: // Wake-on-LAN is set up, but this schedule doesn't use it
+			b.scheduleFailed(ctx, sender, *it, fmt.Sprintf("Ollama is unreachable (%s). If its machine was asleep, "+
+				"send /schedules wake %d and I'll wake it before this runs", short(err), it.ID))
 			done()
 			return
 		default:
@@ -543,6 +553,9 @@ func (b *Bot) schedulesText(sender string, withHelp bool) string {
 		if it.OnlyIf != "" {
 			fmt.Fprintf(&sb, "   only if: %s\n", it.OnlyIf)
 		}
+		if it.Wake {
+			sb.WriteString("   wakes the Ollama machine if it's asleep\n")
+		}
 		switch {
 		case it.Failing && it.LastError != "":
 			fmt.Fprintf(&sb, "   last run failed: %s\n", it.LastError)
@@ -557,12 +570,12 @@ func (b *Bot) schedulesText(sender string, withHelp bool) string {
 		}
 	}
 	if withHelp {
-		sb.WriteString("\nChange one with /schedules delete, pause, resume or run, and its number.")
+		sb.WriteString("\nChange one with /schedules delete, pause, resume, run, wake or nowake, and its number.")
 	}
 	return strings.TrimSpace(sb.String())
 }
 
-// schedulesCommand answers /schedules [delete|pause|resume|run <n>].
+// schedulesCommand answers /schedules [delete|pause|resume|run|wake|nowake <n>].
 func (b *Bot) schedulesCommand(ctx context.Context, sender string, args []string) string {
 	if b.opt.Schedules == nil {
 		return "Schedules are turned off (SCHEDULES=false)."
@@ -570,7 +583,7 @@ func (b *Bot) schedulesCommand(ctx context.Context, sender string, args []string
 	if len(args) == 0 {
 		return b.schedulesText(sender, true)
 	}
-	usage := "Use /schedules, or /schedules delete, pause, resume or run with a number."
+	usage := "Use /schedules, or /schedules delete, pause, resume, run, wake or nowake with a number."
 	if len(args) != 2 {
 		return usage
 	}
@@ -593,6 +606,16 @@ func (b *Bot) schedulesCommand(ctx context.Context, sender string, args []string
 		case "pause":
 			it.Paused = true
 			reply = fmt.Sprintf("Paused schedule %d.", id)
+		case "wake":
+			if b.opt.Wake == nil {
+				reply = "Wake-on-LAN isn't set up (OLLAMA_WOL_MAC), so I can't wake the Ollama machine."
+				return nil
+			}
+			it.Wake = true
+			reply = fmt.Sprintf("Schedule %d will wake the Ollama machine if it's asleep.", id)
+		case "nowake":
+			it.Wake = false
+			reply = fmt.Sprintf("Schedule %d won't wake the Ollama machine; it's skipped if Ollama is asleep.", id)
 		case "resume":
 			it.Paused = false
 			if spec, err := it.Spec(b.loc()); err == nil {

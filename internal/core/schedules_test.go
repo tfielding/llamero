@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -176,12 +177,15 @@ func TestOneOffIsRemovedAfterRunning(t *testing.T) {
 	}
 }
 
-func TestMissedRunsAreSkipped(t *testing.T) {
+func TestMissedRunsAreSkippedAndReported(t *testing.T) {
 	b, m, _, _, ss := setupSchedules(t)
 	addSchedule(t, ss, "every 1h", "Check the cameras", "")
-	// Long overdue (the bot was down): skipped, next run moved on.
+	// Long overdue (the bot was down): skipped, the user told, next run moved on.
 	b.dueSchedules(b.ctx, time.Now().UTC().Add(2*time.Hour))
-	expectSilence(t, m)
+	if got := reply(t, m); !strings.Contains(got, "Schedule 1 was skipped: it was due at") || !strings.Contains(got, "Task: Check the cameras") {
+		t.Errorf("got: %s", got)
+	}
+	expectSilence(t, m) // the check itself didn't run
 	f, _ := ss.Get(me)
 	if !f.Items[0].Next.After(time.Now().Add(2*time.Hour)) || !f.Items[0].LastRun.IsZero() {
 		t.Errorf("missed run: %+v", f.Items[0])
@@ -246,6 +250,51 @@ func TestFailedRunsAreReportedEveryTime(t *testing.T) {
 	}
 }
 
+func TestUnreachableOllamaSuggestsWake(t *testing.T) {
+	b, m, l, _, ss := setupSchedules(t)
+	addSchedule(t, ss, "every 1h", "Check the cameras", "")
+	b.opt.Wake = func(context.Context) error { return nil }
+	l.mu.Lock()
+	l.pingErr = refused
+	l.mu.Unlock()
+
+	// Wake-on-LAN is set up but the schedule doesn't use it: the failure says how to turn it on.
+	b.dueSchedules(b.ctx, time.Now().UTC())
+	if got := reply(t, m); !strings.Contains(got, "send /schedules wake 1") {
+		t.Errorf("no wake hint: %s", got)
+	}
+	waitIdle(t, b)
+
+	b.Handle(dm(me, "/schedules wake 1"))
+	if got := reply(t, m); got != "Schedule 1 will wake the Ollama machine if it's asleep." {
+		t.Errorf("wake: %s", got)
+	}
+	if f, _ := ss.Get(me); !f.Items[0].Wake {
+		t.Fatal("wake not saved")
+	}
+	b.Handle(dm(me, "/schedules"))
+	if got := reply(t, m); !strings.Contains(got, "wakes the Ollama machine if it's asleep") {
+		t.Errorf("list: %s", got)
+	}
+	b.Handle(dm(me, "/schedules nowake 1"))
+	reply(t, m)
+	if f, _ := ss.Get(me); f.Items[0].Wake {
+		t.Fatal("nowake not saved")
+	}
+}
+
+func TestScheduleWakeNeedsWakeOnLAN(t *testing.T) {
+	b, m, _, _, ss := setupSchedules(t)
+	addSchedule(t, ss, "every 1h", "Check the cameras", "")
+	b.Handle(dm(me, "/schedules wake 1"))
+	if got := reply(t, m); !strings.Contains(got, "Wake-on-LAN isn't set up") {
+		t.Errorf("got: %s", got)
+	}
+	if f, _ := ss.Get(me); f.Items[0].Wake {
+		t.Fatal("wake saved without Wake-on-LAN")
+	}
+}
+
 func TestFailedOneOffIsReported(t *testing.T) {
 	b, m, l, _, ss := setupSchedules(t)
 	addSchedule(t, ss, "tomorrow 9am", "Remind me to call the plumber", "")
@@ -274,7 +323,7 @@ func TestSchedulesCommand(t *testing.T) {
 	b.Handle(dm(me, "/schedules"))
 	got := reply(t, m)
 	for _, want := range []string{"Schedules (times are UTC):", "1. weekdays 07:30: Summarize overnight alerts",
-		"2. every 30m between 22:00 and 06:00: Is the garage door open?", "   only if: it's open", "/schedules delete, pause, resume or run"} {
+		"2. every 30m between 22:00 and 06:00: Is the garage door open?", "   only if: it's open", "/schedules delete, pause, resume, run, wake or nowake"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("list lacks %q:\n%s", want, got)
 		}

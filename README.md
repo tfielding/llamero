@@ -55,7 +55,7 @@ Telegram app ⇄ Telegram Bot API    ⇄ ┘    ⇅
 | `/stats` | Speed of the last reply |
 | `/knowledge` | Which notes are loaded from the knowledge folder, and when each is used |
 | `/schedules` | Your [scheduled checks](#schedules), with their numbers and next run |
-| `/schedules delete\|pause\|resume\|run <n>` | Change one schedule, or run it now |
+| `/schedules delete\|pause\|resume\|run\|wake\|nowake <n>` | Change one schedule, or run it now |
 | `/hooks` | The latest [hook](#hooks) checks and what each decided (sent, nothing to report and why, skipped while cooling down), since the bot started |
 | `/hooks stats` | Totals per hook since the bot started: checked, sent, nothing to report, sent unchecked and why, skipped, check times, and the busiest keys |
 | `/hooks replay` | Check again the hook events that went out unchecked (Ollama down, or the model failed); with numbers from `/hooks` (`/hooks replay 14`, `12-15`), check those runs again with the hook's current settings, for you only |
@@ -374,14 +374,14 @@ with ⏰. It joins the conversation, so you can follow up ("show me that one").
 - **Look, don't touch:** scheduled checks only get read-only tools. Nobody is there to approve an
   action, so a check can report that the garage door is open, but never close it.
 - **When a check can't run** (Ollama unreachable, or the model fails), you get a message saying
-  which schedule and why. A repeating check reports only the first failure in a row, so a check
-  every 30 minutes doesn't message you all night; `/schedules` shows "last run failed" until one
-  works again. A schedule created with `wake` wakes the Ollama machine quietly first.
+  which schedule and why, every time it fails; `/schedules` shows the last failure's reason until
+  one works again. A schedule with wake on wakes the Ollama machine quietly first. If Wake-on-LAN is
+  set up and a schedule without it finds Ollama unreachable, the message says how to turn it on.
 - A check that's overdue by more than 10 minutes, e.g. because the bot was down, is skipped rather
-  than run late. Frequent checks keep the Ollama machine awake.
+  than run late, and you get a message saying so. Frequent checks keep the Ollama machine awake.
 - **Managing them:** ask ("delete the porch check") or use `/schedules`, `/schedules pause 2`,
-  `resume`, `delete`, or `run` (run now, even if paused). Up to 20 per chat; saved in
-  `data/schedules`.
+  `resume`, `delete`, `run` (run now, even if paused), `wake` or `nowake` (wake the Ollama machine
+  first, or not). Up to 20 per chat; saved in `data/schedules`.
 - Checks wait their turn behind your own messages, and `/stop` cancels one that's running.
 - For instant alerts ("someone's at the door"), schedules are the wrong tool: they look every so
   often. Use a [hook](#hooks), which runs the moment something happens.

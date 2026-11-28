@@ -136,7 +136,7 @@ const helpText = `Commands:
 /hooks replay - check again the events that went out unchecked, and send what's found
 /hooks replay <number> - check runs from /hooks again with the hook's current settings, only for you (14, 12-15)
 /snooze - mute hooks for a while (/snooze 2h, /snooze <hook> 30m, /snooze off)
-/schedules - scheduled checks (delete, pause, resume or run with a number)
+/schedules - scheduled checks (delete, pause, resume, run, wake or nowake with a number)
 /wake - wake the Ollama machine (Wake-on-LAN)
 /help - this message`
 
