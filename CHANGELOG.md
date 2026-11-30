@@ -37,6 +37,11 @@ All notable changes to this project are documented here. The format follows
   whether the model can see (`vision=`). A model that wasn't shown a picture, because it doesn't
   report the vision capability or the picture is a clip, now shows up in the log instead of
   silently deciding from the text.
+- `/schedules wake <n>` and `/schedules nowake <n>` turn waking the Ollama machine before a
+  schedule runs on or off, without recreating the schedule. `/schedules` shows which schedules
+  wake it.
+- When a schedule without wake finds Ollama unreachable and Wake-on-LAN is set up, the failure
+  message says to send `/schedules wake <n>`.
 
 ### Changed
 - A hook's first event has Ollama load the check's model while the events are grouped, so the
@@ -51,6 +56,9 @@ All notable changes to this project are documented here. The format follows
 - Two servers' tools with the same name only get the server name in front when both are offered.
   A tool one server's `tools` leaves out no longer renames the other (`ha_llm__GetDateTime` is
   `llm__GetDateTime` again). `mcp.tools` still accepts the prefixed name.
+- A repeating schedule that fails now tells you every time, not only the first failure in a row,
+  and `/schedules` shows why the last run failed ("last run failed: Ollama is unreachable …")
+  until one works again.
 
 ### Fixed
 - Chats and schedules are now written durably: the temp file is fsynced before the rename and the
@@ -65,6 +73,12 @@ All notable changes to this project are documented here. The format follows
 - A message dropped because the queue was full went nowhere: the log said so, but the user
   wondered why nothing happened. A dropped user message, a dropped hook run and a dropped
   scheduled check now tell the people concerned that it didn't go out.
+- A scheduled check skipped because it was more than 10 minutes overdue (the bot was down or
+  busy) was only logged. You now get a message saying which schedule was skipped and when it was
+  due.
+- Ctrl-C (or `docker stop`) while the bot waited for Ollama at startup is now a clean shutdown
+  instead of a fatal error. A transport that fails now stops the scheduler too, so the bot exits
+  instead of waiting on it.
 
 ## [0.3.0] - 2026-11-10
 
