@@ -19,13 +19,19 @@ func HashedPath(dir, id string) string {
 }
 
 // Write writes data to path atomically and durably: the temp file is fsynced before the
-// rename, and the directory after it, so a crash doesn't lose or corrupt the last write.
-func Write(path string, data []byte, perm os.FileMode) error {
+// rename, and the directory after it, so a crash doesn't lose or corrupt the last write. When it
+// fails, the file at path is left as it was and the temp file is removed.
+func Write(path string, data []byte, perm os.FileMode) (err error) {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			os.Remove(tmp) // gone already if the rename worked
+		}
+	}()
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err

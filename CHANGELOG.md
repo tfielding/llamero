@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A save that failed (a chat, a schedule, the hook state) could leave a `.tmp` file behind in
+  `data/`. It's removed now, and the saved file is left as it was.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

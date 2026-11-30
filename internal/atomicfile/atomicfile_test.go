@@ -66,6 +66,96 @@ func TestWrite(t *testing.T) {
 	}
 }
 
+func TestWriteErrors(t *testing.T) {
+	t.Run("missing directory", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing", "file.json")
+		if err := Write(path, []byte("x"), 0o600); err == nil {
+			t.Fatal("no error")
+		}
+	})
+
+	t.Run("can't create the temp file", func(t *testing.T) {
+		// The original is untouched, and a directory in the temp file's place isn't removed.
+		dir := t.TempDir()
+		path := filepath.Join(dir, "file.json")
+		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(path, []byte("new"), 0o600); err == nil {
+			t.Fatal("no error")
+		}
+		if got, _ := os.ReadFile(path); string(got) != "old" {
+			t.Errorf("original changed: %q", got)
+		}
+		if fi, err := os.Stat(path + ".tmp"); err != nil || !fi.IsDir() {
+			t.Errorf("directory in the temp file's place: %v", err)
+		}
+	})
+
+	t.Run("rename fails", func(t *testing.T) {
+		// A non-empty directory at path can't be replaced: the error is returned, the directory
+		// is left alone, and the temp file is cleaned up.
+		dir := t.TempDir()
+		path := filepath.Join(dir, "file.json")
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "keep"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(path, []byte("new"), 0o600); err == nil {
+			t.Fatal("no error")
+		}
+		if _, err := os.Stat(filepath.Join(path, "keep")); err != nil {
+			t.Errorf("directory at path changed: %v", err)
+		}
+		if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+			t.Errorf("temp file left: %v", err)
+		}
+	})
+
+	t.Run("a stale temp file is replaced", func(t *testing.T) {
+		// A temp file left by a crash mid-write doesn't end up in the result.
+		dir := t.TempDir()
+		path := filepath.Join(dir, "file.json")
+		if err := os.WriteFile(path+".tmp", []byte("stale and longer"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(path, []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != "new" {
+			t.Errorf("got %q", got)
+		}
+		if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+			t.Errorf("temp file left: %v", err)
+		}
+	})
+}
+
+func TestRemoveError(t *testing.T) {
+	// Errors other than a missing file are returned: here, a non-empty directory.
+	path := filepath.Join(t.TempDir(), "dir")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(path); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestSyncDirMissing(t *testing.T) {
+	if err := syncDir(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("no error")
+	}
+}
+
 func TestRemove(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file.json")
