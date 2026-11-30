@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Added
 - `/hooks` shows more of each event (140 characters instead of 80), so a Frigate alert's zone
   name isn't cut off.
