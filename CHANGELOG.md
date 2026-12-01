@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Signal: a message that signal-cli-rest-api (0.101+) sent but couldn't deliver to some
+  recipients, such as members of a hook's group, is logged as a failed send with each one it
+  missed and why. Before, it counted as sent. A styled message that partly failed isn't sent
+  again as plain text, so the people it did reach don't get it twice.
+
 ### Fixed
 - A save that failed (a chat, a schedule, the hook state) could leave a `.tmp` file behind in
   `data/`. It's removed now, and the saved file is left as it was.

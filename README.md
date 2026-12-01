@@ -94,6 +94,13 @@ their own chat and memory.
   use the same signal-cli-rest-api account to *send* (alerts etc.) are unaffected.
 - The typing indicator only shows if "Typing indicators" is on in your Signal app
   (Settings → Privacy).
+- Since 0.101, signal-cli-rest-api runs as uid/gid 1000 and no longer changes the owner of its
+  data folder at startup, so `SIGNAL_CLI_UID`/`SIGNAL_CLI_GID` do nothing. If the folder you
+  mount at `/home/.local/share/signal-cli` isn't owned by 1000:1000 (`ls -ln`), set
+  `user: "<uid>:<gid>"` on that service to its owner, or `chown -R 1000:1000` it.
+- With 0.101 or later, a message that went out but didn't reach everyone (a number that's no
+  longer on Signal, a group member with a changed safety number) is logged as `send failed`
+  with each recipient it missed and why.
 
 ```yaml
 transports:

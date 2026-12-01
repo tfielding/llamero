@@ -3,9 +3,11 @@ package signal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/tfielding/llamero/internal/mask"
 	"github.com/tfielding/llamero/internal/transport"
 )
 
@@ -179,12 +182,17 @@ func (c *Client) listenOnce(ctx context.Context, wsURL string, handle func(conte
 }
 
 // Send sends a message to a single recipient. With markdown set, text is converted to Signal's
-// formatting (ToSignal); if that send fails, the raw text is sent instead.
+// formatting (ToSignal); if that send fails, the raw text is sent instead. A message that went
+// out but didn't reach everyone returns a *NotDeliveredError.
 func (c *Client) Send(ctx context.Context, recipient, text string, markdown bool, attachments []transport.Attachment) error {
 	if !markdown {
 		return c.send(ctx, recipient, text, false, attachments)
 	}
 	if err := c.send(ctx, recipient, ToSignal(text), true, attachments); err != nil {
+		if _, ok := errors.AsType[*NotDeliveredError](err); ok {
+			// The styled message went out; sending it again would repeat it to everyone it reached.
+			return err
+		}
 		slog.Warn("styled send failed, retrying as plain text", "err", err)
 		return c.send(ctx, recipient, text, false, attachments)
 	}
@@ -211,7 +219,63 @@ func (c *Client) send(ctx context.Context, recipient, text string, styled bool, 
 		}
 		body["base64_attachments"] = enc
 	}
-	return c.do(ctx, http.MethodPost, "/v2/send", body)
+	resp, err := c.do(ctx, http.MethodPost, "/v2/send", body)
+	if err != nil {
+		return err
+	}
+	return notDelivered(resp)
+}
+
+// NotDeliveredError means signal-cli-rest-api sent a message but some recipients didn't get it:
+// the number it was sent to, or members of a group (an unregistered number, an untrusted
+// identity...).
+type NotDeliveredError struct {
+	Recipients []string // masked, each with signal-cli's reason, e.g. "…1234 (UNREGISTERED_FAILURE)"
+}
+
+func (e *NotDeliveredError) Error() string {
+	return "not delivered to " + strings.Join(e.Recipients, ", ")
+}
+
+// notDelivered reads /v2/send's response. Since signal-cli-rest-api 0.101 it still answers 201
+// when some recipients couldn't be reached, and lists them in errors:
+//
+//	[{"timestamp": "...", "errors": {"recipients": [{"number": "...", "uuid": "...", "reason": "..."}]}}]
+//
+// A response without errors, or one that can't be read (older versions), means it was sent.
+func notDelivered(resp []byte) error {
+	type result struct {
+		Errors *struct {
+			Recipients []struct {
+				Number   string `json:"number"`
+				UUID     string `json:"uuid"`
+				Username string `json:"username"`
+				Reason   string `json:"reason"`
+			} `json:"recipients"`
+		} `json:"errors"`
+	}
+	var results []result
+	if json.Unmarshal(resp, &results) != nil {
+		var one result
+		if json.Unmarshal(resp, &one) != nil {
+			return nil
+		}
+		results = []result{one}
+	}
+	var missed []string
+	for _, r := range results {
+		if r.Errors == nil {
+			continue
+		}
+		for _, f := range r.Errors.Recipients {
+			who := cmp.Or(f.Number, f.UUID, f.Username, "unknown")
+			missed = append(missed, fmt.Sprintf("%s (%s)", mask.Mask(who), cmp.Or(f.Reason, "no reason given")))
+		}
+	}
+	if len(missed) == 0 {
+		return nil
+	}
+	return &NotDeliveredError{Recipients: missed}
 }
 
 // React adds emoji as a reaction to the message recipient sent at ts (Signal identifies messages
@@ -221,9 +285,10 @@ func (c *Client) React(ctx context.Context, recipient string, ts int64, emoji st
 	if remove {
 		method = http.MethodDelete
 	}
-	return c.do(ctx, method, "/v1/reactions/"+url.PathEscape(c.number), map[string]any{
+	_, err := c.do(ctx, method, "/v1/reactions/"+url.PathEscape(c.number), map[string]any{
 		"recipient": recipient, "reaction": emoji, "target_author": recipient, "timestamp": ts,
 	})
+	return err
 }
 
 // Typing starts or stops the typing indicator shown to recipient.
@@ -232,7 +297,8 @@ func (c *Client) Typing(ctx context.Context, recipient string, on bool) error {
 	if !on {
 		method = http.MethodDelete
 	}
-	return c.do(ctx, method, "/v1/typing-indicator/"+url.PathEscape(c.number), map[string]string{"recipient": recipient})
+	_, err := c.do(ctx, method, "/v1/typing-indicator/"+url.PathEscape(c.number), map[string]string{"recipient": recipient})
+	return err
 }
 
 // MaxAttachmentBytes caps a downloaded attachment.
@@ -263,24 +329,27 @@ func (c *Client) Attachment(ctx context.Context, id string) ([]byte, error) {
 	return data, nil
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body any) error {
+// do sends a JSON request and returns the response body (up to 64 KB) when it succeeds.
+func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(b))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
 	}
-	return nil
+	// The request succeeded; a body cut short just reads as "no errors listed".
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	return out, nil
 }

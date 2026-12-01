@@ -3,8 +3,10 @@ package signal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -108,5 +110,62 @@ func TestSendMarkdown(t *testing.T) {
 	defer mu.Unlock()
 	if len(sends) != 2 || sends[1]["text_mode"] != "normal" || sends[1]["message"] != "## Title" {
 		t.Fatalf("%v", sends)
+	}
+}
+
+func TestSendNotDelivered(t *testing.T) {
+	var mu sync.Mutex
+	sends := 0
+	reply := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		sends++
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(reply))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, botNum)
+	ctx := context.Background()
+
+	// signal-cli-rest-api 0.101+: 201, with the members of the group it didn't reach.
+	reply = `[{"timestamp":"1730000000000","errors":{"recipients":[
+		{"number":"+15550001234","uuid":"aaaa-bbbb","reason":"UNREGISTERED_FAILURE"},
+		{"uuid":"cccc-dddd","reason":"IDENTITY_FAILURE"}]}}]`
+	err := c.Send(ctx, "group.YWJj", "**alert**", true, nil)
+	nd, ok := errors.AsType[*NotDeliveredError](err)
+	if !ok || len(nd.Recipients) != 2 ||
+		nd.Recipients[0] != "…1234 (UNREGISTERED_FAILURE)" || nd.Recipients[1] != "…dddd (IDENTITY_FAILURE)" {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(err.Error(), "+15550001234") {
+		t.Errorf("number not masked: %v", err)
+	}
+	// It went out styled to the rest of the group: no plain-text resend.
+	mu.Lock()
+	if sends != 1 {
+		t.Errorf("%d sends, want 1", sends)
+	}
+	mu.Unlock()
+
+	// Everyone got it, an empty body, a single object, and an older or unexpected body: all sent.
+	for _, ok := range []string{
+		`[{"timestamp":"1730000000000"}]`,
+		``,
+		`{"timestamp":"1730000000000"}`,
+		`[{"timestamp":"1730000000000","errors":{}}]`,
+		`not json`,
+	} {
+		reply = ok
+		if err := c.Send(ctx, me, "hi", false, nil); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+
+	// A single object with errors is read too.
+	reply = `{"timestamp":"1","errors":{"recipients":[{"number":"+15550005678","reason":"UNREGISTERED_FAILURE"}]}}`
+	err = c.Send(ctx, me, "hi", false, nil)
+	if nd, ok := errors.AsType[*NotDeliveredError](err); !ok || len(nd.Recipients) != 1 {
+		t.Errorf("%v", err)
 	}
 }
