@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
   recipients, such as members of a hook's group, is logged as a failed send with each one it
   missed and why. Before, it counted as sent. A styled message that partly failed isn't sent
   again as plain text, so the people it did reach don't get it twice.
+- Signal: a reply to the bot is recognised when the quote names the bot only by its UUID, as it
+  can for a numberless account set up by its UUID.
 
 ### Fixed
 - A save that failed (a chat, a schedule, the hook state) could leave a `.tmp` file behind in

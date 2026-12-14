@@ -42,7 +42,10 @@ func (c *Client) message(env Envelope) (transport.Message, bool) {
 		m.AltIDs = []string{env.SourceUUID}
 	}
 	if q := dm.Quote; q != nil {
-		m.Quote = &transport.Quote{Text: q.Text, FromBot: c.number != "" && (q.AuthorNumber == c.number || q.Author == c.number)}
+		// The bot's account may be set by its UUID (numberless accounts), and a quote may name its
+		// author by UUID only.
+		fromBot := c.number != "" && (q.AuthorNumber == c.number || q.Author == c.number || q.AuthorUUID == c.number)
+		m.Quote = &transport.Quote{Text: q.Text, FromBot: fromBot}
 	}
 	for _, a := range dm.Attachments {
 		m.Files = append(m.Files, transport.File{ID: a.ID, MIME: a.ContentType, Name: a.Filename, Size: a.Size})

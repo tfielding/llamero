@@ -64,6 +64,23 @@ func TestMessageKeepsOnlyDirectMessages(t *testing.T) {
 	if m, ok = c.message(env); !ok || m.Sender != me || m.ID != 1730000000600 || m.Quote.FromBot || m.AltIDs != nil {
 		t.Errorf("%+v", m)
 	}
+
+	// A numberless bot, set up by its UUID: a reply to it may name the author by UUID only.
+	const botUUID = "0f6c3a1e-1111-4222-8333-944455556666"
+	nc := New("http://unused", botUUID)
+	env = Envelope{SourceNumber: me, DataMessage: &DataMessage{Message: "more", Quote: &Quote{AuthorUUID: botUUID, Text: "An earlier reply"}}}
+	if m, ok = nc.message(env); !ok || m.Quote == nil || !m.Quote.FromBot {
+		t.Errorf("reply to a numberless bot: %+v", m.Quote)
+	}
+	// Its own messages, which carry no number, are still skipped.
+	if m, ok := nc.message(Envelope{Source: botUUID, SourceUUID: botUUID, DataMessage: &DataMessage{Message: "alert"}}); ok {
+		t.Errorf("own message kept: %+v", m)
+	}
+	// Someone else's UUID in a quote isn't the bot.
+	env.DataMessage.Quote.AuthorUUID = "aaaaaaaa-0000-4000-8000-000000000000"
+	if m, ok = nc.message(env); !ok || m.Quote.FromBot {
+		t.Errorf("%+v", m.Quote)
+	}
 }
 
 func TestSendMarkdown(t *testing.T) {
