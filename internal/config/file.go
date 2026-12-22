@@ -351,7 +351,7 @@ func unknown(key, val *yaml.Node, path string, known []string) string {
 	msg := fmt.Sprintf("line %d: unknown setting %q", key.Line, key.Value)
 	has := func(k string) bool { return val.Kind == yaml.MappingNode && at(val, k) != nil }
 	switch {
-	case path == "" && (key.Value == "signal" || key.Value == "telegram"):
+	case path == "" && (key.Value == "signal" || key.Value == "telegram" || key.Value == "meshcore"):
 		return msg + " (it goes under transports:)"
 	case has("url") && path != "mcp.servers" && !strings.HasPrefix(path, "transports"):
 		return msg + " (it looks like an MCP server: it goes under mcp.servers:, lined up with the other servers)"

@@ -18,6 +18,7 @@ import (
 	"github.com/tfielding/llamero/internal/app"
 	"github.com/tfielding/llamero/internal/mask"
 	"github.com/tfielding/llamero/internal/toolbox"
+	"github.com/tfielding/llamero/internal/transport/meshcore"
 	"github.com/tfielding/llamero/internal/transport/telegram"
 )
 
@@ -30,6 +31,7 @@ type Config struct {
 	ConfigFile       string   // config file that was read; empty = environment variables only
 	Signal           Signal   // transports.signal; see Signal.On
 	Telegram         Telegram // transports.telegram; see Telegram.On
+	MeshCore         MeshCore // transports.meshcore; see MeshCore.On
 	OllamaURL        string   // e.g. http://192.168.1.50:11434
 	OllamaBackupURL  string   // a backup server, tried when OllamaURL can't be reached; empty = none
 	DefaultModel     string   // empty = first model Ollama reports
@@ -83,6 +85,17 @@ type Telegram struct {
 // On reports whether the Telegram transport is set up.
 func (t Telegram) On() bool { return t.Token != "" }
 
+// MeshCore is the MeshCore transport: the companion node (or meshcore-proxy) to connect to, and
+// whose nodes may use the bot through the mesh.
+type MeshCore struct {
+	Addr     string          // host:port of the node's TCP port, or of meshcore-proxy
+	Allowed  map[string]bool // nodes allowed to talk to the bot: the first 12 hex digits of their public key
+	MaxParts int             // messages one reply may take
+}
+
+// On reports whether the MeshCore transport is set up.
+func (m MeshCore) On() bool { return m.Addr != "" }
+
 // Allowed is everyone allowed to talk to the bot, across the transports, as the core names them:
 // Signal's as they are, other transports' with their prefix (e.g. "telegram:12345").
 func (c Config) Allowed() map[string]bool {
@@ -92,6 +105,9 @@ func (c Config) Allowed() map[string]bool {
 	}
 	for id := range c.Telegram.Allowed {
 		all[telegram.Prefix+":"+id] = true
+	}
+	for id := range c.MeshCore.Allowed {
+		all[meshcore.Prefix+":"+id] = true
 	}
 	return all
 }
@@ -181,8 +197,17 @@ func (s settings) checkTransports(c Config) error {
 	case len(tg.Allowed) == 0:
 		return fmt.Errorf("%s is required (Telegram user ids allowed to use the bot)", s.missing("TELEGRAM_ALLOWED_SENDERS"))
 	}
-	if !sig.On() && !tg.On() {
-		return fmt.Errorf("no messaging app is set up: add transports.signal (number and allowed_senders) or transports.telegram (token and allowed_senders) to %s", s.fileName())
+	mc := c.MeshCore
+	switch {
+	case mc.Addr == "" && len(mc.Allowed) == 0:
+	case mc.Addr == "":
+		return fmt.Errorf("%s is required (host:port of the MeshCore node, or of meshcore-proxy)", s.missing("MESHCORE_ADDR"))
+	case len(mc.Allowed) == 0:
+		return fmt.Errorf("%s is required (public keys of the nodes allowed to use the bot)", s.missing("MESHCORE_ALLOWED_SENDERS"))
+	}
+	if !sig.On() && !tg.On() && !mc.On() {
+		return fmt.Errorf("no messaging app is set up: add transports.signal (number and allowed_senders), transports.telegram (token and allowed_senders) "+
+			"or transports.meshcore (addr and allowed_senders) to %s", s.fileName())
 	}
 	return nil
 }
@@ -245,7 +270,7 @@ func (s settings) hooks(c Config) ([]Hook, error) {
 			case telegramGroup.MatchString(r):
 				return nil, fmt.Errorf("%s: to: %s is a Telegram group, but Telegram isn't set up", where, mask.Mask(r))
 			default:
-				return nil, fmt.Errorf("%s: to: %s is not allowed on any transport (allowed_senders; Telegram ids as telegram:<id>) "+
+				return nil, fmt.Errorf("%s: to: %s is not allowed on any transport (allowed_senders; Telegram ids as telegram:<id>, MeshCore nodes as mesh:<key>) "+
 					"and isn't a group (signal:group.…, telegram:-<id>)", where, mask.Mask(r))
 			}
 		}

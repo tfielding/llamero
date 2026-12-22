@@ -1,6 +1,6 @@
 # llamero configuration: copy to /opt/llamero/config/config.yml (mounted at /config).
 # Everything is optional except at least one messaging app under transports (Signal, Telegram,
-# or both). Every setting can also be given as an environment variable (see README),
+# MeshCore, or several). Every setting can also be given as an environment variable (see README),
 # which wins over this file.
 # ${VAR} is filled in from the environment, so secrets can stay in your .env file.
 # Invalid settings or unknown keys stop llamero at startup with a message saying which.
@@ -13,6 +13,10 @@ transports:                             # the messaging apps the bot talks on
   # telegram:                            # a bot from @BotFather; no extra container needed
   #   token: ${TELEGRAM_TOKEN}
   #   allowed_senders: [123456789]      # Telegram user ids (the log shows yours: telegram:<id>)
+  # meshcore:                            # LoRa mesh, for when the internet is down (see README)
+  #   addr: meshcore-proxy:5000          # the companion node's TCP port, or meshcore-proxy in front of it
+  #   allowed_senders: [a1b2c3d4e5f6]    # first 12 hex digits of each node's key (the log shows yours: mesh:<key>)
+  #   max_parts: 3                       # messages one reply may take
 
 ollama:
   url: http://192.168.1.50:11434

@@ -110,3 +110,27 @@ func TestGroupLog(t *testing.T) {
 		t.Error("each id should be first once")
 	}
 }
+
+// limited is a transport with limits (see Limited).
+type limited struct{ fake }
+
+func (limited) Limits(to string) Limits { return Limits{MaxChars: len(to), PlainText: true} }
+
+func TestRouterLimits(t *testing.T) {
+	r := NewRouter()
+	if err := r.Add("", &fake{name: "signal"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Add("mesh", &limited{fake{name: "mesh"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Limits("mesh:a1b2c3d4e5f6"); got != (Limits{MaxChars: 12, PlainText: true}) {
+		t.Errorf("mesh: %+v (the transport should get the id without its prefix)", got)
+	}
+	if got := r.Limits("+15550000001"); got != (Limits{}) {
+		t.Errorf("signal: %+v", got)
+	}
+	if got := LimitsOf(r, "mesh:abc"); got.MaxChars != 3 {
+		t.Errorf("LimitsOf the router: %+v", got)
+	}
+}

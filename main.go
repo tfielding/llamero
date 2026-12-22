@@ -1,5 +1,5 @@
 // Command llamero is an assistant on Ollama that people talk to through messaging apps
-// (transports: Signal, Telegram), with tools from MCP servers.
+// (transports: Signal, Telegram, MeshCore), with tools from MCP servers.
 package main
 
 import (
@@ -29,6 +29,7 @@ import (
 	"github.com/tfielding/llamero/internal/store"
 	"github.com/tfielding/llamero/internal/toolbox"
 	"github.com/tfielding/llamero/internal/transport"
+	"github.com/tfielding/llamero/internal/transport/meshcore"
 	signaltransport "github.com/tfielding/llamero/internal/transport/signal"
 	"github.com/tfielding/llamero/internal/transport/telegram"
 	"github.com/tfielding/llamero/internal/webhook"
@@ -94,6 +95,10 @@ func run(ctx context.Context) error {
 	if cfg.Telegram.On() {
 		tg := telegram.New(cfg.Telegram.URL, cfg.Telegram.Token)
 		listeners = append(listeners, listener{name: "telegram", prefix: telegram.Prefix, listen: tg.Listen, status: tg.Status, m: tg})
+	}
+	if cfg.MeshCore.On() {
+		mc := meshcore.New(cfg.MeshCore.Addr, cfg.MeshCore.MaxParts)
+		listeners = append(listeners, listener{name: "meshcore", prefix: meshcore.Prefix, listen: mc.Listen, status: mc.Status, m: mc, backup: true})
 	}
 	for _, l := range listeners {
 		if err := router.Add(l.prefix, l.m); err != nil {
@@ -192,12 +197,14 @@ func run(ctx context.Context) error {
 }
 
 // listener is a transport: listen calls handle for each message until ctx ends, status reports
-// its connection for /healthz, and m sends.
+// its connection for /healthz, and m sends. A backup transport (MeshCore) being down doesn't
+// make /healthz unhealthy.
 type listener struct {
 	name, prefix string
 	listen       func(ctx context.Context, handle func(context.Context, transport.Message)) error
 	status       func() (connected bool, since time.Time, lastErr error)
 	m            transport.Messenger
+	backup       bool
 }
 
 // listen runs every transport's listener, each message going through the router to handle, and
@@ -285,9 +292,12 @@ func serveHealth(ctx context.Context, cfg config.Config, transports []listener, 
 		return nil
 	}
 	checks := health.Checks{Version: version, Started: time.Now(), Ollama: llm.Ping,
-		Transports: map[string]func() (bool, time.Time, error){}}
+		Transports: map[string]func() (bool, time.Time, error){}, Backup: map[string]bool{}}
 	for _, t := range transports {
 		checks.Transports[t.name] = t.status
+		if t.backup {
+			checks.Backup[t.name] = true
+		}
 	}
 	if box != nil {
 		checks.MCP = func() map[string]error {

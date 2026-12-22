@@ -425,7 +425,7 @@ func (b *Bot) checkRun(ctx context.Context, sender, task, content string, opt ch
 	if opt.noHistory {
 		chat.History, chat.Summary = nil, ""
 	}
-	msgs := b.prompt(chat, tools, ollama.Message{Role: "user", Content: content})
+	msgs := b.prompt(sender, chat, tools, ollama.Message{Role: "user", Content: content})
 
 	b.mu.Lock()
 	callCtx, cancel := context.WithCancel(ctx)

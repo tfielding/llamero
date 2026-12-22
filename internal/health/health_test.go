@@ -62,6 +62,21 @@ func TestTransportDownIsUnhealthy(t *testing.T) {
 	if code != 503 || rep.Transports["signal"].Error != "not connected yet" {
 		t.Fatalf("%d %+v", code, rep)
 	}
+	// A backup transport (MeshCore) that's down is reported, but the bot stays healthy: unless
+	// it's the only one.
+	code, rep, _ = get(t, Checks{Transports: map[string]func() (bool, time.Time, error){"signal": up, "meshcore": down},
+		Backup: map[string]bool{"meshcore": true}})
+	if code != 200 || rep.Transports["meshcore"].Connected || rep.Transports["meshcore"].Error != "connection refused" {
+		t.Fatalf("backup down: %d %+v", code, rep)
+	}
+	code, _, _ = get(t, Checks{Transports: map[string]func() (bool, time.Time, error){"meshcore": down}, Backup: map[string]bool{"meshcore": true}})
+	if code != 503 {
+		t.Fatalf("only a backup, and it's down: %d", code)
+	}
+	code, _, _ = get(t, Checks{Transports: map[string]func() (bool, time.Time, error){"meshcore": up}, Backup: map[string]bool{"meshcore": true}})
+	if code != 200 {
+		t.Fatalf("only a backup, and it's up: %d", code)
+	}
 	// No transports at all can't receive anything.
 	if code, _, _ = get(t, Checks{}); code != 503 {
 		t.Fatalf("%d %+v", code, rep)

@@ -56,6 +56,29 @@ type Messenger interface {
 	Attachment(ctx context.Context, id string) ([]byte, error)
 }
 
+// Limits is what a transport can carry, when it's much less than a phone app can: a radio link
+// like MeshCore. The zero value is no limits.
+type Limits struct {
+	MaxChars  int  // replies should fit in about this many characters; 0 = no limit worth mentioning
+	PlainText bool // formatting isn't shown, so the model shouldn't use any
+	NoImages  bool // pictures can't be sent
+}
+
+// Limited is implemented by transports with Limits. Transports without them (Signal, Telegram)
+// needn't implement it.
+type Limited interface {
+	// Limits are the limits for messages to recipient.
+	Limits(recipient string) Limits
+}
+
+// LimitsOf is m's limits for recipient: none unless m implements Limited.
+func LimitsOf(m Messenger, recipient string) Limits {
+	if l, ok := m.(Limited); ok {
+		return l.Limits(recipient)
+	}
+	return Limits{}
+}
+
 // GroupLog remembers which group chats a transport has logged, so each is logged once: the bot
 // doesn't chat in groups, but hooks can send to them, and the log line is how people find a
 // group's id. The zero value is ready to use.

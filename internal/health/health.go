@@ -21,6 +21,10 @@ type Checks struct {
 	// Transports report each messaging app's connection, by name: connected, since when, and why
 	// it last dropped.
 	Transports map[string]func() (connected bool, since time.Time, lastErr error)
+	// Backup names transports that are reported but don't make the bot unhealthy when they're
+	// down, unless they're the only ones: a mesh radio that's off or out of reach shouldn't get
+	// the container restarted while Signal works.
+	Backup map[string]bool
 	// Ollama checks Ollama is reachable. It's reported but doesn't make the bot unhealthy:
 	// with Wake-on-LAN a sleeping Ollama is normal.
 	Ollama func(ctx context.Context) error
@@ -56,6 +60,8 @@ func Handler(c Checks) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		rep := Report{Status: "ok", Version: c.Version, Uptime: time.Since(c.Started).Round(time.Second).String()}
 		healthy := len(c.Transports) > 0
+		// Backups count only beside another transport: on their own, they're what the bot has.
+		onlyBackups := len(c.Backup) >= len(c.Transports)
 		rep.Transports = map[string]TransportReport{}
 		for name, status := range c.Transports {
 			ok, since, err := status()
@@ -66,7 +72,7 @@ func Handler(c Checks) http.Handler {
 				t.Error = "not connected yet"
 			}
 			rep.Transports[name] = t
-			healthy = healthy && ok
+			healthy = healthy && (ok || c.Backup[name] && !onlyBackups)
 		}
 		if c.Ollama != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

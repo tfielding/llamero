@@ -5,6 +5,7 @@ package config
 // Config and how /settings shows it. Adding a setting means a Config field and an entry here.
 
 import (
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/tfielding/llamero/internal/knowledge"
 	"github.com/tfielding/llamero/internal/mask"
 	"github.com/tfielding/llamero/internal/toolbox"
+	"github.com/tfielding/llamero/internal/transport/meshcore"
 	"github.com/tfielding/llamero/internal/transport/telegram"
 	"github.com/tfielding/llamero/internal/wol"
 )
@@ -73,6 +75,38 @@ var table = []setting{
 			return nil
 		},
 		show: when(func(c Config) bool { return c.Telegram.On() }, func(c Config) string { return masked(c.Telegram.Allowed) })},
+	{env: "MESHCORE_ADDR", path: "transports.meshcore.addr",
+		load: func(c *Config, v, name string) error {
+			if v == "" {
+				return nil
+			}
+			host, port, err := net.SplitHostPort(v)
+			if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+				return fmt.Errorf("%s must be host:port, like meshcore-proxy:5000 (no http://)", name)
+			}
+			c.MeshCore.Addr = v
+			return nil
+		},
+		show: when(func(c Config) bool { return c.MeshCore.On() }, func(c Config) string { return c.MeshCore.Addr })},
+	{env: "MESHCORE_ALLOWED_SENDERS", path: "transports.meshcore.allowed_senders", list: true,
+		load: func(c *Config, v, name string) error {
+			c.MeshCore.Allowed = map[string]bool{}
+			for _, id := range strings.Split(v, ",") {
+				if id = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(id), meshcore.Prefix+":")); id == "" {
+					continue
+				}
+				if _, err := hex.DecodeString(id); err != nil || len(id) < meshKeyDigits {
+					return fmt.Errorf("%s: %q is not a node's public key (at least its first %d hex digits; "+
+						"the bot logs it when a node not allowed messages it)", name, id, meshKeyDigits)
+				}
+				c.MeshCore.Allowed[id[:meshKeyDigits]] = true
+			}
+			return nil
+		},
+		show: when(func(c Config) bool { return c.MeshCore.On() }, func(c Config) string { return masked(c.MeshCore.Allowed) })},
+	{env: "MESHCORE_MAX_PARTS", path: "transports.meshcore.max_parts", def: strconv.Itoa(meshcore.DefaultMaxParts),
+		load: intRange(func(c *Config) *int { return &c.MeshCore.MaxParts }, 1, 10),
+		show: when(func(c Config) bool { return c.MeshCore.On() }, func(c Config) string { return strconv.Itoa(c.MeshCore.MaxParts) })},
 
 	{env: "OLLAMA_URL", path: "ollama.url", def: "http://localhost:11434",
 		load: urlTo(func(c *Config) *string { return &c.OllamaURL }),
@@ -237,6 +271,10 @@ var table = []setting{
 			return out
 		}},
 }
+
+// meshKeyDigits is how much of a node's public key names it: MeshCore messages carry the first
+// 6 bytes of the sender's key.
+const meshKeyDigits = 12
 
 // lookup is the table's entry for env.
 func lookup(env string) (setting, bool) {

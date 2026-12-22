@@ -18,6 +18,7 @@ import (
 	"github.com/tfielding/llamero/internal/mask"
 	"github.com/tfielding/llamero/internal/ollama"
 	"github.com/tfielding/llamero/internal/toolbox"
+	"github.com/tfielding/llamero/internal/transport"
 )
 
 // Hook is one configured hook.
@@ -201,13 +202,18 @@ func (h Hook) titled(note, body string, bold bool) string {
 }
 
 // hookRecipients is which people get a hook's messages: its To, or everyone allowed if it has no
-// To and no Groups. Groups get them too, but aren't people: see Hook.Groups.
+// To and no Groups. Groups get them too, but aren't people: see Hook.Groups. "Everyone" leaves
+// out people on a transport with limits (a MeshCore radio): a hook's alerts and pictures would
+// take up the mesh's airtime, so they go there only when To names them.
 func (b *Bot) hookRecipients(h Hook) []string {
 	if len(h.To) > 0 || len(h.Groups) > 0 {
 		return h.To
 	}
 	var all []string
 	for s := range b.opt.Allowed {
+		if transport.LimitsOf(b.msg, s) != (transport.Limits{}) {
+			continue
+		}
 		all = append(all, s)
 	}
 	sort.Strings(all)

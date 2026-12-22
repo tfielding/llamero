@@ -14,6 +14,8 @@ It's a small Go service. Each messaging app is a **transport**; use one or sever
   End-to-end encrypted. Needs a phone number for the bot.
 - **Telegram**, through Telegram's Bot API directly: no extra container, no phone number, no
   public URL. Bot chats aren't end-to-end encrypted, so Telegram's servers can see them.
+- **MeshCore**, over a LoRa radio mesh through a MeshCore companion node: works with no internet
+  at all, for short plain-text answers when Signal and Telegram can't get through.
 
 ```
 Signal app   ⇄ signal-cli-rest-api ⇄ ┐
@@ -132,6 +134,43 @@ transports:
 - Inside Llamero, Telegram people are `telegram:<id>`, e.g. in a hook's `to:`. Signal ids can be
   written the same way, `signal:+15551234567`, or without the prefix: both mean the same.
 
+### MeshCore
+
+Direct messages over a [MeshCore](https://meshcore.co.uk) LoRa mesh, so you can reach the bot when
+the internet is down (with Ollama and the network on a UPS). You need two companion nodes: one
+at home that Llamero connects to over WiFi (the companion firmware's TCP port, 5000 by
+default), and one you carry, paired with the MeshCore app on your phone.
+
+1. Turn on WiFi on the home node. To share it with other programs, such as Home Assistant's
+   MeshCore integration, put [meshcore-proxy](https://github.com/rgregg/meshcore-proxy) in front
+   of it and point everything at the proxy: the node takes one TCP connection at a time.
+2. Make the two nodes contacts of each other (an advert from each, or share the contact): direct
+   messages only reach contacts.
+3. Find your node's key: start Llamero with any key, message the home node from yours, and the
+   log says `ignoring message from sender not on allowlist from=mesh:a1b2c3d4e5f6`; that's yours.
+
+```yaml
+transports:
+  meshcore:
+    addr: meshcore-proxy:5000                  # host:port of the proxy, or of the node
+    allowed_senders: [a1b2c3d4e5f6]            # the first 12 hex digits of each node's public key
+    # max_parts: 3                             # messages one reply may take
+```
+
+- A mesh message holds about 130 bytes of plain text. The model is told to keep answers that
+  short and in plain text; a longer one is split into numbered parts (`1/2 …`), up to
+  `max_parts`, and cut with `…` past that. Pictures aren't sent: a line says so instead.
+- Each part waits for its delivery ack and is sent again (up to 3 times) without one.
+- No typing indicator or reaction: MeshCore has neither. Channel messages are ignored; the bot
+  answers direct messages only, as on the other apps.
+- Inside Llamero, MeshCore people are `mesh:<key>`, e.g. in a hook's `to:`. A hook without
+  `to:` doesn't go to them: its alerts would take up the mesh's airtime. Name them in `to:` for
+  the hooks that should reach you over the mesh.
+- If the node or proxy is off or out of reach, Llamero keeps trying to reconnect, and the other
+  transports carry on. `/healthz` reports it but stays healthy (see [Health](#health)).
+- Anyone on the LAN who can reach the node's or the proxy's TCP port can send as the node: neither
+  asks for a password. Limit who can reach it (a VLAN, firewall rules).
+
 ## Run
 
 Like Frigate, llamero uses two folders: `config` for what you write (mounted read-only) and
@@ -247,6 +286,9 @@ Settings come from an optional config file, environment variables, or both.
 | `TELEGRAM_TOKEN` | `transports.telegram.token` | none | [Telegram](#telegram): the bot token from @BotFather; sets up Telegram |
 | `TELEGRAM_ALLOWED_SENDERS` | `transports.telegram.allowed_senders` | required with Telegram | Telegram user ids allowed to use the bot; comma-separated, or a list in the file |
 | `TELEGRAM_URL` | `transports.telegram.url` | `https://api.telegram.org` | Only for a self-hosted Bot API server |
+| `MESHCORE_ADDR` | `transports.meshcore.addr` | none | [MeshCore](#meshcore): host:port of the companion node's TCP port, or of meshcore-proxy; sets up MeshCore |
+| `MESHCORE_ALLOWED_SENDERS` | `transports.meshcore.allowed_senders` | required with MeshCore | Nodes allowed to use the bot: the first 12 hex digits of each one's public key (or all of it), with or without `mesh:` in front; comma-separated, or a list in the file |
+| `MESHCORE_MAX_PARTS` | `transports.meshcore.max_parts` | `3` | Messages one reply may take, 1 to 10; the rest is cut |
 | `OLLAMA_URL` | `ollama.url` | `http://localhost:11434` | |
 | `OLLAMA_BACKUP_URL` | `ollama.backup_url` | none | A backup Ollama server, used when `OLLAMA_URL` can't be reached (see [Backup Ollama server](#backup-ollama-server)) |
 | `OLLAMA_MODEL` | `ollama.model` | first installed model | Default model; each chat can switch with `/models` |
@@ -610,6 +652,8 @@ Assistant:
 
 - **200** when the bot can receive messages on every transport it uses, **503** when one can't
   (for example signal-cli-rest-api is down, or Telegram can't be reached). That's the one to alert on.
+  MeshCore is the exception: a node that's off or out of reach is reported, but doesn't make the bot
+  unhealthy while another transport works, so the container isn't restarted over a radio.
 - Ollama and MCP servers are reported but don't make it unhealthy: with Wake-on-LAN a sleeping
   Ollama is normal. To be alerted about Ollama too, have your monitor look for
   `"reachable": true` in the body.

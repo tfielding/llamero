@@ -634,6 +634,61 @@ webhooks:
 	}
 }
 
+func TestMeshCoreConfig(t *testing.T) {
+	// MeshCore alone is enough; its people are mesh:<first 12 hex digits of their key> to the
+	// core, and in hooks' to.
+	writeConfig(t, `transports:
+  meshcore:
+    addr: meshcore-proxy:5010
+    allowed_senders: ["A1B2C3D4E5F6A7B8C9D0", "mesh:0102030405ff"]
+webhooks:
+  token: 0123456789abcdef0
+  hooks:
+    leak: {to: ["mesh:a1b2c3d4e5f6"]}
+`)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Signal.On() || c.Telegram.On() || !c.MeshCore.On() || c.MeshCore.Addr != "meshcore-proxy:5010" || c.MeshCore.MaxParts != 3 {
+		t.Fatalf("%+v", c.MeshCore)
+	}
+	if a := c.Allowed(); len(a) != 2 || !a["mesh:a1b2c3d4e5f6"] || !a["mesh:0102030405ff"] {
+		t.Errorf("allowed: %v", a)
+	}
+	if h := c.Hooks[0]; len(h.To) != 1 || h.To[0] != "mesh:a1b2c3d4e5f6" {
+		t.Errorf("hook to: %v", h.To)
+	}
+	if d := c.Describe(); !strings.Contains(d, "MESHCORE_ADDR: meshcore-proxy:5010\n") || !strings.Contains(d, "MESHCORE_MAX_PARTS: 3\n") ||
+		!strings.Contains(d, "MESHCORE_ALLOWED_SENDERS: …05ff, …e5f6\n") {
+		t.Errorf("settings:\n%s", d)
+	}
+
+	// Beside Signal, with fewer parts per reply.
+	writeConfig(t, "transports:\n  signal: {number: \"+15550000009\", allowed_senders: \"+15550000001\"}\n"+
+		"  meshcore: {addr: \"192.168.1.20:5000\", allowed_senders: a1b2c3d4e5f6, max_parts: 1}\n")
+	if c, err = Load(); err != nil || !c.Signal.On() || c.MeshCore.MaxParts != 1 || len(c.Allowed()) != 2 {
+		t.Fatalf("%v %+v", err, c.MeshCore)
+	}
+
+	for name, tc := range map[string]struct{ yml, want string }{
+		"no addr":    {"transports:\n  meshcore: {allowed_senders: a1b2c3d4e5f6}\n", "transports.meshcore.addr in "},
+		"url":        {"transports:\n  meshcore: {addr: \"http://proxy:5000\", allowed_senders: a1b2c3d4e5f6}\n", "must be host:port"},
+		"no port":    {"transports:\n  meshcore: {addr: proxy, allowed_senders: a1b2c3d4e5f6}\n", "must be host:port"},
+		"no senders": {"transports:\n  meshcore: {addr: \"proxy:5000\"}\n", "transports.meshcore.allowed_senders in "},
+		"name":       {"transports:\n  meshcore: {addr: \"proxy:5000\", allowed_senders: node-name}\n", `"node-name" is not a node's public key`},
+		"short key":  {"transports:\n  meshcore: {addr: \"proxy:5000\", allowed_senders: a1b2c3}\n", "first 12 hex digits"},
+		"parts":      {"transports:\n  meshcore: {addr: \"proxy:5000\", allowed_senders: a1b2c3d4e5f6, max_parts: 20}\n", "from 1 to 10"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeConfig(t, tc.yml)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestOllamaBackupURL(t *testing.T) {
 	writeConfig(t, "transports:\n  signal: {number: \"+15550000009\", allowed_senders: \"+15550000001\"}\nollama:\n  url: http://192.168.1.50:11434\n  backup_url: http://10.6.0.2:11434/\n")
 	c, err := Load()

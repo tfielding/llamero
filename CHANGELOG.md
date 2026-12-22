@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MeshCore transport (`transports.meshcore`): direct messages over a LoRa mesh through a MeshCore
+  companion node, reached over TCP directly or through meshcore-proxy, so the bot still answers
+  when the internet is down. Replies are plain text, split into at most `max_parts` numbered
+  messages of about 130 bytes, each sent again when its delivery ack doesn't come. The model is
+  told about these limits for mesh chats. A node that's off or unreachable is retried in the
+  background and doesn't make `/healthz` unhealthy while another transport works. Hooks
+  without `to:` leave mesh people out; name them (`mesh:<key>`) to get a hook over the mesh.
+
 ### Changed
 - Signal: a message that signal-cli-rest-api (0.101+) sent but couldn't deliver to some
   recipients, such as members of a hook's group, is logged as a failed send with each one it

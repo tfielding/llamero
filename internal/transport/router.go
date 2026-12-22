@@ -92,6 +92,16 @@ func (r *Router) React(ctx context.Context, recipient string, msgID int64, emoji
 	return m.React(ctx, id, msgID, emoji, remove)
 }
 
+// Limits are the limits of recipient's transport (see Limited): none if it has none, or if no
+// transport handles recipient.
+func (r *Router) Limits(recipient string) Limits {
+	m, id, err := r.route(recipient)
+	if err != nil {
+		return Limits{}
+	}
+	return LimitsOf(m, id)
+}
+
 func (r *Router) Attachment(ctx context.Context, fileID string) ([]byte, error) {
 	m, id, err := r.route(fileID)
 	if err != nil {

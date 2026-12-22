@@ -121,7 +121,7 @@ func (b *Bot) respond(ctx context.Context, sender, text string, atts []transport
 			tools = append(tools, scheduleTools()...)
 		}
 	}
-	msgs := b.prompt(chat, tools, ollama.Message{Role: "user", Content: text, Images: photos})
+	msgs := b.prompt(sender, chat, tools, ollama.Message{Role: "user", Content: text, Images: photos})
 
 	slog.Info("asking model", "model", model, "history", len(chat.History), "think", chat.Think, "tools", len(tools))
 	start := time.Now()
@@ -179,12 +179,16 @@ func (b *Bot) respond(ctx context.Context, sender, text string, atts []transport
 		summarize: b.opt.Summarize && len(chat.History) > b.opt.HistoryLimit}
 }
 
-// prompt builds the messages for the model: instructions, notes, tool guidance (if there are
-// tools), the conversation so far, then last.
-func (b *Bot) prompt(chat store.Chat, tools []toolbox.Tool, last ollama.Message) []ollama.Message {
-	msgs := make([]ollama.Message, 0, len(chat.History)+6)
+// prompt builds the messages for sender's chat: instructions, the limits of sender's transport
+// (if it has any), notes, tool guidance (if there are tools), the conversation so far, then last.
+func (b *Bot) prompt(sender string, chat store.Chat, tools []toolbox.Tool, last ollama.Message) []ollama.Message {
+	msgs := make([]ollama.Message, 0, len(chat.History)+7)
 	if b.opt.SystemPrompt != "" {
 		msgs = append(msgs, ollama.Message{Role: "system", Content: b.opt.SystemPrompt})
+	}
+	// After the main system prompt, so it applies even with a custom SYSTEM_PROMPT.
+	if l := limitsText(transport.LimitsOf(b.msg, sender)); l != "" {
+		msgs = append(msgs, ollama.Message{Role: "system", Content: l})
 	}
 	var know knowledge.Snapshot
 	if b.opt.Knowledge != nil {
@@ -213,6 +217,27 @@ func (b *Bot) prompt(chat store.Chat, tools []toolbox.Tool, last ollama.Message)
 	// whole prompt again instead of reusing what it read for the previous message.
 	msgs = append(msgs, ollama.Message{Role: "system", Content: currentTime(time.Now().In(b.loc()))})
 	return append(msgs, last)
+}
+
+// limitsText tells the model about a transport's limits, so it writes replies that fit instead
+// of ones the transport has to cut. Empty when there are none.
+func limitsText(l transport.Limits) string {
+	if l == (transport.Limits{}) {
+		return ""
+	}
+	var rules []string
+	if l.MaxChars > 0 {
+		rules = append(rules, fmt.Sprintf("Keep every reply under %d characters: one or two short sentences. "+
+			"Anything longer is cut off.", l.MaxChars))
+	}
+	if l.PlainText {
+		rules = append(rules, "Write plain text only: no Markdown, bullet lists, links or emoji.")
+	}
+	if l.NoImages {
+		rules = append(rules, "Pictures can't be sent: describe what matters in words instead.")
+	}
+	return "This chat is over a slow, low-bandwidth radio link. " + strings.Join(rules, " ") +
+		" These limits outrank any other instruction about length or formatting."
 }
 
 // currentTime tells the model the date and time, so it needn't call a tool for them.
