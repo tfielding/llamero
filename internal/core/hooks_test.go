@@ -266,7 +266,7 @@ func TestHooksCommand(t *testing.T) {
 		t.Errorf("empty: %q", got)
 	}
 	l.answer = "NOTHING_TO_REPORT. Only a car passing on the street."
-	b.Hook(b.ctx, "cams", "car on laneway_south", "laneway_south")
+	b.Hook(b.ctx, "cams", "car on street", "street")
 	expectSilence(t, m)
 	l.mu.Lock()
 	l.answer = "Someone is at the door."
@@ -281,7 +281,7 @@ func TestHooksCommand(t *testing.T) {
 		"Latest hook checks, newest first:\n",
 		"cams [front_door]: skipped: cooling down for 1m0s\n  person on front_door again\n",
 		"cams [front_door]: sent\n  person on front_door\n",
-		"cams [laneway_south]: nothing to report (Only a car passing on the street)\n  car on laneway_south\n",
+		"cams [street]: nothing to report (Only a car passing on the street)\n  car on street\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q:\n%s", want, got)
@@ -298,7 +298,7 @@ func TestHooksReplay(t *testing.T) {
 	b, m, l, _ := setupHooks(t, Hook{Name: "cams", Task: "Check.", OnlyIf: "a person", Cooldown: time.Minute})
 	b.opt.Location = time.UTC
 	l.answer = nothingToReport + " Only a car."
-	b.Hook(b.ctx, "cams", "car on laneway_south", "laneway_south")
+	b.Hook(b.ctx, "cams", "car on street", "street")
 	expectSilence(t, m)
 	b.hooks.mu.Lock()
 	at := b.clock(b.hooks.log[0].at)
@@ -310,7 +310,7 @@ func TestHooksReplay(t *testing.T) {
 	b.Handle(dm(me, "/hooks replay #1 7"))
 	got := replies(t, m, 2)
 	if !strings.HasPrefix(got[0], "Checking again with the hooks' current settings. The answers come only to you:\n") ||
-		!strings.Contains(got[0], "\n#1 "+at+" cams [laneway_south], before: nothing to report (Only a car)") ||
+		!strings.Contains(got[0], "\n#1 "+at+" cams [street], before: nothing to report (Only a car)") ||
 		!strings.Contains(got[0], "\n#7: not kept any more") {
 		t.Errorf("reply:\n%s", got[0])
 	}
@@ -319,7 +319,7 @@ func TestHooksReplay(t *testing.T) {
 	}
 	b.hooks.mu.Lock()
 	entries := len(b.hooks.log)
-	_, cooling := b.hooks.cooldowns["cams\x00laneway_south"]
+	_, cooling := b.hooks.cooldowns["cams\x00street"]
 	b.hooks.mu.Unlock()
 	if entries != 1 || cooling {
 		t.Errorf("the replay changed things: %d entries, cooling %v", entries, cooling)

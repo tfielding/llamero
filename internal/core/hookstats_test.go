@@ -14,9 +14,9 @@ func TestHookStats(t *testing.T) {
 	set := func(f func()) { l.mu.Lock(); f(); l.mu.Unlock() }
 
 	set(func() { l.answer = "NOTHING_TO_REPORT. A car." })
-	b.Hook(b.ctx, "cams", "car on laneway", "laneway")
+	b.Hook(b.ctx, "cams", "car on street", "street")
 	expectSilence(t, m)
-	b.Hook(b.ctx, "cams", "car on laneway", "laneway")
+	b.Hook(b.ctx, "cams", "car on street", "street")
 	expectSilence(t, m)
 	set(func() { l.answer = "Someone is at the door." })
 	b.Hook(b.ctx, "cams", "person on front_door", "front_door")
@@ -42,7 +42,7 @@ func TestHookStats(t *testing.T) {
 		"- 2 sent unchecked: Ollama is unreachable 1, the model returned an error 1\n",
 		"- 2 skipped: cooling down 1, snoozed 1\n",
 		"- check time: typical ",
-		"- by key: front_door 2 (1 sent), laneway 2 (0 sent), garden 1 (0 sent), porch 1 (1 sent), side 1 (1 sent)\n",
+		"- by key: front_door 2 (1 sent), street 2 (0 sent), garden 1 (0 sent), porch 1 (1 sent), side 1 (1 sent)\n",
 		"\ndoor\n- 1 sent on (no task)\n",
 		"\nquiet\n- no events yet\n",
 	} {

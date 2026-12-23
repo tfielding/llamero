@@ -44,7 +44,7 @@ func TestHooksSentMessageShown(t *testing.T) {
 	l.mu.Lock()
 	l.answer = nothingToReport + " Only a car."
 	l.mu.Unlock()
-	b.Hook(b.ctx, "door", "car on laneway", "laneway")
+	b.Hook(b.ctx, "door", "car on street", "street")
 	expectSilence(t, m)
 	waitHookLog(t, b, 2)
 
