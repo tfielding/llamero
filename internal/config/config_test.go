@@ -650,7 +650,7 @@ webhooks:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Signal.On() || c.Telegram.On() || !c.MeshCore.On() || c.MeshCore.Addr != "meshcore-proxy:5010" || c.MeshCore.MaxParts != 3 {
+	if c.Signal.On() || c.Telegram.On() || !c.MeshCore.On() || c.MeshCore.Addr != "meshcore-proxy:5010" || c.MeshCore.MaxParts != 5 {
 		t.Fatalf("%+v", c.MeshCore)
 	}
 	if a := c.Allowed(); len(a) != 2 || !a["mesh:a1b2c3d4e5f6"] || !a["mesh:0102030405ff"] {
@@ -659,7 +659,7 @@ webhooks:
 	if h := c.Hooks[0]; len(h.To) != 1 || h.To[0] != "mesh:a1b2c3d4e5f6" {
 		t.Errorf("hook to: %v", h.To)
 	}
-	if d := c.Describe(); !strings.Contains(d, "MESHCORE_ADDR: meshcore-proxy:5010\n") || !strings.Contains(d, "MESHCORE_MAX_PARTS: 3\n") ||
+	if d := c.Describe(); !strings.Contains(d, "MESHCORE_ADDR: meshcore-proxy:5010\n") || !strings.Contains(d, "MESHCORE_MAX_PARTS: 5\n") ||
 		!strings.Contains(d, "MESHCORE_ALLOWED_SENDERS: …05ff, …e5f6\n") {
 		t.Errorf("settings:\n%s", d)
 	}

@@ -250,7 +250,7 @@ func (b *Bot) runHook(ctx context.Context, sender string, run *hookRun) {
 		b.logHook(run, outForwarded, "sent on unchecked (no task)", 0, "", 0)
 		return
 	}
-	c := b.checkHook(ctx, sender, h, events)
+	c := b.checkHook(ctx, sender, to, h, events)
 	switch {
 	case c.shutdown:
 		return
@@ -302,9 +302,9 @@ type hookCheck struct {
 	shutdown bool   // the bot is shutting down
 }
 
-// checkHook has the model check a hook's events against its task, waking the Ollama machine
-// first if the hook says to.
-func (b *Bot) checkHook(ctx context.Context, sender string, h Hook, events string) hookCheck {
+// checkHook has the model check a hook's events against its task, for an answer that goes to to,
+// waking the Ollama machine first if the hook says to.
+func (b *Bot) checkHook(ctx context.Context, sender string, to []string, h Hook, events string) hookCheck {
 	if err := b.llm.Ping(ctx); err != nil {
 		switch {
 		case h.Wake && b.opt.Wake != nil && b.wakeQuietly(ctx):
@@ -316,7 +316,7 @@ func (b *Bot) checkHook(ctx context.Context, sender string, h Hook, events strin
 	}
 	// Checks don't need the chat: no history, so every model call has less to read.
 	answer, images, stopped, err := b.checkRun(ctx, sender, "checking "+h.Name, hookTask(h, events),
-		checkOptions{model: h.Model, think: h.Think, tools: h.Tools, noHistory: true})
+		checkOptions{model: h.Model, think: h.Think, tools: h.Tools, noHistory: true, to: to})
 	answer = stripImageNotes(answer)
 	if err == nil && !stopped && answer == "" { // only a note about pictures: that's no answer either
 		err = noAnswer{}
@@ -348,7 +348,7 @@ func (b *Bot) checkHook(ctx context.Context, sender string, h Hook, events strin
 func (b *Bot) replayRun(ctx context.Context, sender string, h Hook, run *hookRun) {
 	e := run.replay
 	start := time.Now()
-	c := b.checkHook(ctx, sender, h, eventList(run))
+	c := b.checkHook(ctx, sender, []string{sender}, h, eventList(run))
 	slog.Info("hook replay", "hook", h.Name, "run", e.id, "took", time.Since(start).Round(100*time.Millisecond))
 	var r response
 	switch {

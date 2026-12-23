@@ -69,6 +69,9 @@ type Limits struct {
 type Limited interface {
 	// Limits are the limits for messages to recipient.
 	Limits(recipient string) Limits
+	// Fits reports whether Send would deliver text (not Markdown) to recipient whole, rather
+	// than cut it.
+	Fits(recipient, text string) bool
 }
 
 // LimitsOf is m's limits for recipient: none unless m implements Limited.
@@ -77,6 +80,15 @@ func LimitsOf(m Messenger, recipient string) Limits {
 		return l.Limits(recipient)
 	}
 	return Limits{}
+}
+
+// Fits reports whether m would deliver text to recipient whole: always, unless m implements
+// Limited and says otherwise.
+func Fits(m Messenger, recipient, text string) bool {
+	if l, ok := m.(Limited); ok {
+		return l.Fits(recipient, text)
+	}
+	return true
 }
 
 // GroupLog remembers which group chats a transport has logged, so each is logged once: the bot

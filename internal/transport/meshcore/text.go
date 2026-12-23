@@ -9,13 +9,13 @@ import (
 	"github.com/tfielding/llamero/internal/markdown"
 )
 
-// MaxPartBytes is the most text one mesh message carries. The firmware takes a little more
-// (about 150 bytes), but the MeshCore apps and other integrations keep to this so a message
-// always fits.
+// MaxPartBytes is the most text one mesh message carries, in bytes of UTF-8. The firmware refuses
+// more than 160 (MAX_TEXT_LEN in its BaseChatMesh.h), and MeshCore's companion protocol document
+// says to keep messages to 133 characters: this is within both.
 const MaxPartBytes = 130
 
-// ellipsis ends a reply that was cut because it needed more than the parts allowed.
-const ellipsis = "…"
+// cutMark ends the text of a reply that needed more than the parts allowed.
+const cutMark = "… [cut]"
 
 // plainRenderer turns the model's Markdown into plain text: formatting is dropped, links keep
 // their address.
@@ -56,17 +56,18 @@ func compact(s string) string {
 	return strings.TrimSpace(blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n"))
 }
 
-// split cuts text into at most maxParts messages of at most maxBytes bytes each. With more than
-// one, each starts with its number ("1/2 "). Text that needs more than maxParts is cut at the
-// end of the last part, which ends with "…".
-func split(text string, maxBytes, maxParts int) []string {
+// split divides text into at most maxParts messages of at most maxBytes bytes each. With more
+// than one, each starts with its number ("1/2 "). Text that needs more than maxParts is cut
+// (wasCut), and ends with cutMark. note, if any, is a short line that goes after the text and is
+// always sent whole: the text makes room for it.
+func split(text, note string, maxBytes, maxParts int) (parts []string, wasCut bool) {
 	text = strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", ""), "")
 	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
+	if text == "" && note == "" {
+		return nil, false
 	}
-	if len(text) <= maxBytes {
-		return []string{text}
+	if whole := withNote(text, note); len(whole) <= maxBytes {
+		return []string{whole}, false
 	}
 	if maxParts < 1 {
 		maxParts = 1
@@ -77,13 +78,20 @@ func split(text string, maxBytes, maxParts int) []string {
 	if maxParts > 1 {
 		budget -= numbering
 	}
-	var parts []string
 	rest := text
-	for len(parts) < maxParts && rest != "" {
-		if len(parts) == maxParts-1 && len(rest) > budget {
-			// The last part, and it doesn't all fit: cut it, with "…".
-			parts = append(parts, strings.TrimSpace(cut(rest, budget-len(ellipsis)))+ellipsis)
-			rest = ""
+	for {
+		if last := withNote(rest, note); len(last) <= budget {
+			parts = append(parts, last)
+			break
+		}
+		if len(parts) == maxParts-1 {
+			// The last part, and it doesn't all fit: cut the text, not the note.
+			room := budget - len(cutMark)
+			if note != "" {
+				room -= len("\n" + note)
+			}
+			parts = append(parts, withNote(strings.TrimSpace(cut(rest, room))+cutMark, note))
+			wasCut = true
 			break
 		}
 		part := cut(rest, budget)
@@ -95,11 +103,21 @@ func split(text string, maxBytes, maxParts int) []string {
 			parts[i] = fmt.Sprintf("%d/%d %s", i+1, len(parts), parts[i])
 		}
 	}
-	return parts
+	return parts, wasCut
 }
 
-// cut is the start of s that fits in n bytes: all of s if it fits, else up to the last line
-// break or space in the second half of those n bytes, else n bytes (never mid-character).
+// withNote is text with note on a line below it; either may be empty.
+func withNote(text, note string) string {
+	if text == "" || note == "" {
+		return text + note
+	}
+	return text + "\n" + note
+}
+
+// cut is the start of s that fits in n bytes: all of s if it fits, else up to a line break in the
+// second half of those n bytes, else up to the last space. Only a word that wouldn't fit in n
+// bytes by itself is broken (never mid-character): a long address, or a language written without
+// spaces.
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -108,11 +126,25 @@ func cut(s string, n int) string {
 		n--
 	}
 	head := s[:n]
-	if at := strings.LastIndexAny(head, "\n"); at >= n/2 {
+	if s[n] == '\n' {
+		return head
+	}
+	if at := strings.LastIndexByte(head, '\n'); at >= n/2 {
 		return head[:at+1]
 	}
-	if at := strings.LastIndexAny(head, " "); at >= n/2 {
-		return head[:at+1]
+	if s[n] == ' ' {
+		return head
 	}
-	return head
+	at := strings.LastIndexAny(head, " \n")
+	if at < 0 {
+		return head
+	}
+	word := s[at+1:]
+	if end := strings.IndexAny(word, " \n"); end >= 0 {
+		word = word[:end]
+	}
+	if len(word) > n {
+		return head
+	}
+	return head[:at+1]
 }

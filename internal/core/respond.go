@@ -121,7 +121,7 @@ func (b *Bot) respond(ctx context.Context, sender, text string, atts []transport
 			tools = append(tools, scheduleTools()...)
 		}
 	}
-	msgs := b.prompt(sender, chat, tools, ollama.Message{Role: "user", Content: text, Images: photos})
+	msgs := b.prompt(b.limitsFor(sender), chat, tools, ollama.Message{Role: "user", Content: text, Images: photos})
 
 	slog.Info("asking model", "model", model, "history", len(chat.History), "think", chat.Think, "tools", len(tools))
 	start := time.Now()
@@ -179,15 +179,15 @@ func (b *Bot) respond(ctx context.Context, sender, text string, atts []transport
 		summarize: b.opt.Summarize && len(chat.History) > b.opt.HistoryLimit}
 }
 
-// prompt builds the messages for sender's chat: instructions, the limits of sender's transport
-// (if it has any), notes, tool guidance (if there are tools), the conversation so far, then last.
-func (b *Bot) prompt(sender string, chat store.Chat, tools []toolbox.Tool, last ollama.Message) []ollama.Message {
+// prompt builds the messages for a chat: instructions, the limits the answer must keep to (see
+// limitsFor), notes, tool guidance (if there are tools), the conversation so far, then last.
+func (b *Bot) prompt(limits transport.Limits, chat store.Chat, tools []toolbox.Tool, last ollama.Message) []ollama.Message {
 	msgs := make([]ollama.Message, 0, len(chat.History)+7)
 	if b.opt.SystemPrompt != "" {
 		msgs = append(msgs, ollama.Message{Role: "system", Content: b.opt.SystemPrompt})
 	}
 	// After the main system prompt, so it applies even with a custom SYSTEM_PROMPT.
-	if l := limitsText(transport.LimitsOf(b.msg, sender)); l != "" {
+	if l := limitsText(limits); l != "" {
 		msgs = append(msgs, ollama.Message{Role: "system", Content: l})
 	}
 	var know knowledge.Snapshot
@@ -217,6 +217,23 @@ func (b *Bot) prompt(sender string, chat store.Chat, tools []toolbox.Tool, last 
 	// whole prompt again instead of reusing what it read for the previous message.
 	msgs = append(msgs, ollama.Message{Role: "system", Content: currentTime(time.Now().In(b.loc()))})
 	return append(msgs, last)
+}
+
+// limitsFor is the limits for an answer that goes to all of these recipients: the first one's if
+// they all have some, otherwise none. One answer goes to everyone, and people on an app without
+// limits shouldn't get a worse one because someone else is on a radio.
+func (b *Bot) limitsFor(recipients ...string) transport.Limits {
+	var first transport.Limits
+	for i, r := range recipients {
+		l := transport.LimitsOf(b.msg, r)
+		if l == (transport.Limits{}) {
+			return l
+		}
+		if i == 0 {
+			first = l
+		}
+	}
+	return first
 }
 
 // limitsText tells the model about a transport's limits, so it writes replies that fit instead

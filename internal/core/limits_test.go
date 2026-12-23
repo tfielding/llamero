@@ -20,6 +20,81 @@ func (limitedMsg) Limits(to string) transport.Limits {
 	return transport.Limits{}
 }
 
+func (limitedMsg) Fits(to, text string) bool {
+	return !strings.HasPrefix(to, "mesh:") || len(text) <= 130
+}
+
+func TestHookLimitsNeedEveryRecipientToHaveThem(t *testing.T) {
+	const radio, radio2 = "mesh:a1b2c3d4e5f6", "mesh:0102030405ff"
+	for name, tc := range map[string]struct {
+		hook Hook
+		want bool // the model is told the limits
+	}{
+		"radio only":       {Hook{To: []string{radio}}, true},
+		"two radios":       {Hook{To: []string{radio, radio2}}, true},
+		"radio first":      {Hook{To: []string{radio, me}}, false},
+		"radio last":       {Hook{To: []string{me, radio}}, false},
+		"radio and groups": {Hook{To: []string{radio}, Groups: []string{"group.example"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.hook.Name, tc.hook.Task = "leak", "Say what happened."
+			b, m, l, _ := setupHooks(t, tc.hook)
+			b.msg = limitedMsg{m}
+			b.Hook(b.ctx, "leak", "water in the basement", "")
+			for range len(tc.hook.To) + len(tc.hook.Groups) {
+				reply(t, m)
+			}
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			told := false
+			for _, msg := range l.last {
+				told = told || strings.Contains(msg.Content, "radio link")
+			}
+			if told != tc.want {
+				t.Errorf("model told the limits: %v, want %v", told, tc.want)
+			}
+		})
+	}
+}
+
+func TestApprovalThatWouldBeCutIsNotAsked(t *testing.T) {
+	const radio = "mesh:a1b2c3d4e5f6"
+	b, m, l, ft := setupApproval(t, true)
+	b.msg = limitedMsg{m}
+	b.opt.Allowed[radio] = true
+
+	// Short enough to show whole: asked as usual.
+	delete(l.toolCall.Function.Arguments, "bogus")
+	b.Handle(dm(radio, "turn off the kitchen light"))
+	if r := reply(t, m); !strings.HasPrefix(r, "Allow turn_off?") {
+		t.Fatalf("short request: %q", r)
+	}
+	b.Handle(dm(radio, "yes"))
+	reply(t, m)
+	if ft.called() != 1 {
+		t.Fatalf("calls after yes: %d", ft.called())
+	}
+
+	// Too long: not asked, not run, and the model is told why.
+	l.toolCall.Function.Arguments["name"] = strings.Repeat("kitchen and ", 20) + "front door lock"
+	b.Handle(dm(radio, "turn them all off"))
+	if r := reply(t, m); strings.HasPrefix(r, "Allow") {
+		t.Errorf("asked with a request that would be cut: %q", r)
+	}
+	if got := lastTool(l); !strings.Contains(got, "too long to show") || !strings.Contains(got, "NOT run") {
+		t.Errorf("model told: %q", got)
+	}
+	if ft.called() != 1 || b.awaiting(radio) {
+		t.Errorf("calls %d, awaiting %v: it should be over without running", ft.called(), b.awaiting(radio))
+	}
+
+	// The same request without limits is asked in full.
+	b.Handle(dm(me, "turn them all off"))
+	if r := reply(t, m); !strings.Contains(r, "front door lock") {
+		t.Errorf("without limits: %q", r)
+	}
+}
+
 func TestPromptTellsTheModelTheTransportsLimits(t *testing.T) {
 	const radio = "mesh:a1b2c3d4e5f6"
 	ctx, cancel := context.WithCancel(context.Background())

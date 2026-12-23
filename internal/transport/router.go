@@ -102,6 +102,16 @@ func (r *Router) Limits(recipient string) Limits {
 	return LimitsOf(m, id)
 }
 
+// Fits reports whether recipient's transport would deliver text whole (see Limited). If no
+// transport handles recipient it's true: Send is what reports that.
+func (r *Router) Fits(recipient, text string) bool {
+	m, id, err := r.route(recipient)
+	if err != nil {
+		return true
+	}
+	return Fits(m, id, text)
+}
+
 func (r *Router) Attachment(ctx context.Context, fileID string) ([]byte, error) {
 	m, id, err := r.route(fileID)
 	if err != nil {

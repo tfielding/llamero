@@ -10,10 +10,14 @@ All notable changes to this project are documented here. The format follows
 - MeshCore transport (`transports.meshcore`): direct messages over a LoRa mesh through a MeshCore
   companion node, reached over TCP directly or through meshcore-proxy, so the bot still answers
   when the internet is down. Replies are plain text, split into at most `max_parts` numbered
-  messages of about 130 bytes, each sent again when its delivery ack doesn't come. The model is
+  messages of up to 130 bytes, each sent again when its delivery ack doesn't come. The model is
   told about these limits for mesh chats. A node that's off or unreachable is retried in the
   background and doesn't make `/healthz` unhealthy while another transport works. Hooks
   without `to:` leave mesh people out; name them (`mesh:<key>`) to get a hook over the mesh.
+- MeshCore replies fit the mesh better: up to 5 parts by default, split without breaking words,
+  ending with `… [cut]` when text was left out, and always saying when pictures were. A tool
+  call whose approval request is too long to show in full over the mesh isn't run. A hook that
+  also goes to Signal or Telegram gets an answer of normal length there.
 
 ### Changed
 - Signal: a message that signal-cli-rest-api (0.101+) sent but couldn't deliver to some

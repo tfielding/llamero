@@ -305,8 +305,8 @@ func TestSendSplitsAndWaitsForAcks(t *testing.T) {
 			t.Errorf("part %d still has Markdown: %q", i+1, msg)
 		}
 	}
-	if last := string(sent[2][13:]); !strings.HasSuffix(last, "…") {
-		t.Errorf("last part of a reply that didn't fit should end with …: %q", last)
+	if last := string(sent[2][13:]); !strings.HasSuffix(last, cutMark) {
+		t.Errorf("last part of a reply that didn't fit should end with %s: %q", cutMark, last)
 	}
 }
 
@@ -372,6 +372,37 @@ func TestSendNotesAttachments(t *testing.T) {
 	}
 	if got := string(n.sends()[0][13:]); got != "Here's the driveway.\n(1 picture not sent over the mesh)" {
 		t.Errorf("got %q", got)
+	}
+
+	// The note survives a reply that's cut, and a reply that's only pictures.
+	before := len(n.sends())
+	pics := []transport.Attachment{{MIME: "image/jpeg"}, {MIME: "image/png"}}
+	if err := c.Send(context.Background(), "a1b2c3d4e5f6", strings.Repeat("A car is parked there. ", 40), true, pics); err != nil {
+		t.Fatal(err)
+	}
+	sent := n.sends()[before:]
+	if last := string(sent[len(sent)-1][13:]); len(sent) != 3 || !strings.HasSuffix(last, cutMark+"\n(2 pictures not sent over the mesh)") {
+		t.Errorf("%d parts, last %q", len(sent), last)
+	}
+	if err := c.Send(context.Background(), "a1b2c3d4e5f6", "", true, pics); err != nil {
+		t.Fatal(err)
+	}
+	sent = n.sends()
+	if got := string(sent[len(sent)-1][13:]); got != "(2 pictures not sent over the mesh)" {
+		t.Errorf("only pictures: %q", got)
+	}
+}
+
+func TestFits(t *testing.T) {
+	c := New("x:1", 0)
+	if c.maxParts != DefaultMaxParts {
+		t.Errorf("max parts %d, want the default", c.maxParts)
+	}
+	if !c.Fits("a1b2c3d4e5f6", strings.Repeat("word ", 120)) { // 600 bytes: five parts
+		t.Error("text that fits in the parts allowed")
+	}
+	if c.Fits("a1b2c3d4e5f6", strings.Repeat("word ", 130)) { // 650 bytes: six
+		t.Error("text that needs one part more than allowed")
 	}
 }
 

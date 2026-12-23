@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tfielding/llamero/internal/toolbox"
+	"github.com/tfielding/llamero/internal/transport"
 )
 
 // needsApproval reports whether calling name must be approved first: its server asks for
@@ -39,7 +40,20 @@ func findTool(tools []toolbox.Tool, name string) (toolbox.Tool, bool) {
 //
 // While it waits, the sender's next message (other than a command) is the answer:
 // see answer, called from Handle.
+//
+// A request that sender's transport would cut isn't sent, and the tool doesn't run: a yes would
+// approve arguments the user never saw.
 func (b *Bot) approve(ctx context.Context, sender string, tools []toolbox.Tool, name string, args map[string]any, lastFailure string) (decline string, timedOut bool, err error) {
+	prompt := approvalPrompt(tools, name, args, lastFailure, b.opt.ApprovalTimeout)
+	if isScheduleTool(name) {
+		prompt = b.schedulePrompt(sender, name, args, b.opt.ApprovalTimeout)
+	}
+	if !transport.Fits(b.msg, sender, prompt) {
+		slog.Warn("tool approval", "tool", name, "result", "not asked: the request is too long for this chat", "bytes", len(prompt))
+		return "This action needs the user's OK, but the request is too long to show in this chat, so it was NOT run. " +
+			"Tell the user that, and to ask again from another app.", false, nil
+	}
+
 	ch := make(chan string, 1)
 	b.mu.Lock()
 	b.approvals[sender] = ch
@@ -58,10 +72,6 @@ func (b *Bot) approve(ctx context.Context, sender string, tools []toolbox.Tool, 
 		b.mu.Unlock()
 	}()
 
-	prompt := approvalPrompt(tools, name, args, lastFailure, b.opt.ApprovalTimeout)
-	if isScheduleTool(name) {
-		prompt = b.schedulePrompt(sender, name, args, b.opt.ApprovalTimeout)
-	}
 	if err := b.msg.Send(ctx, sender, prompt, false, nil); err != nil {
 		slog.Error("send approval request", "err", err)
 		return "Couldn't ask the user for approval, so this action was NOT run.", false, nil

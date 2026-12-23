@@ -154,12 +154,19 @@ transports:
   meshcore:
     addr: meshcore-proxy:5000                  # host:port of the proxy, or of the node
     allowed_senders: [a1b2c3d4e5f6]            # the first 12 hex digits of each node's public key
-    # max_parts: 3                             # messages one reply may take
+    # max_parts: 5                             # messages one reply may take
 ```
 
-- A mesh message holds about 130 bytes of plain text. The model is told to keep answers that
-  short and in plain text; a longer one is split into numbered parts (`1/2 …`), up to
-  `max_parts`, and cut with `…` past that. Pictures aren't sent: a line says so instead.
+- Each mesh message holds up to 130 bytes of plain text (accents, emoji and non-Latin letters
+  take 2 to 4 bytes each). The model is told to keep answers that short and in plain text; a
+  longer one is split between words into numbered parts (`1/2 …`), up to `max_parts`. Past that
+  it's cut, and ends with `… [cut]`. Command replies such as `/status` and `/hooks` are split and
+  cut the same way. Pictures aren't sent: a line says so instead.
+- With `allow_write: ask`, a tool call whose approval request wouldn't fit in `max_parts` isn't
+  asked about and doesn't run: you'd be approving something you can't see. Ask again from
+  another app.
+- A hook that goes to people on the mesh and on other apps gets one answer of normal length, cut
+  for the mesh if need be. It's only written short when everyone who gets it is on the mesh.
 - Each part waits for its delivery ack and is sent again (up to 3 times) without one.
 - No typing indicator or reaction: MeshCore has neither. Channel messages are ignored; the bot
   answers direct messages only, as on the other apps.
@@ -288,7 +295,7 @@ Settings come from an optional config file, environment variables, or both.
 | `TELEGRAM_URL` | `transports.telegram.url` | `https://api.telegram.org` | Only for a self-hosted Bot API server |
 | `MESHCORE_ADDR` | `transports.meshcore.addr` | none | [MeshCore](#meshcore): host:port of the companion node's TCP port, or of meshcore-proxy; sets up MeshCore |
 | `MESHCORE_ALLOWED_SENDERS` | `transports.meshcore.allowed_senders` | required with MeshCore | Nodes allowed to use the bot: the first 12 hex digits of each one's public key (or all of it), with or without `mesh:` in front; comma-separated, or a list in the file |
-| `MESHCORE_MAX_PARTS` | `transports.meshcore.max_parts` | `3` | Messages one reply may take, 1 to 10; the rest is cut |
+| `MESHCORE_MAX_PARTS` | `transports.meshcore.max_parts` | `5` | Messages one reply may take, 1 to 10; the rest is cut |
 | `OLLAMA_URL` | `ollama.url` | `http://localhost:11434` | |
 | `OLLAMA_BACKUP_URL` | `ollama.backup_url` | none | A backup Ollama server, used when `OLLAMA_URL` can't be reached (see [Backup Ollama server](#backup-ollama-server)) |
 | `OLLAMA_MODEL` | `ollama.model` | first installed model | Default model; each chat can switch with `/models` |

@@ -114,7 +114,8 @@ func TestGroupLog(t *testing.T) {
 // limited is a transport with limits (see Limited).
 type limited struct{ fake }
 
-func (limited) Limits(to string) Limits { return Limits{MaxChars: len(to), PlainText: true} }
+func (limited) Limits(to string) Limits   { return Limits{MaxChars: len(to), PlainText: true} }
+func (limited) Fits(to, text string) bool { return len(text) <= len(to) }
 
 func TestRouterLimits(t *testing.T) {
 	r := NewRouter()
@@ -132,5 +133,11 @@ func TestRouterLimits(t *testing.T) {
 	}
 	if got := LimitsOf(r, "mesh:abc"); got.MaxChars != 3 {
 		t.Errorf("LimitsOf the router: %+v", got)
+	}
+	if !Fits(r, "mesh:abc", "123") || Fits(r, "mesh:abc", "1234") {
+		t.Error("Fits should ask the transport, with the id without its prefix")
+	}
+	if !Fits(r, "+15550000001", strings.Repeat("x", 10000)) {
+		t.Error("everything fits on a transport without limits")
 	}
 }

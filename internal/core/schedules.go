@@ -385,6 +385,7 @@ type checkOptions struct {
 	think     string   // instead of the chat's thinking setting
 	tools     []string // only these tools (by name)
 	noHistory bool     // without the chat's history and summary
+	to        []string // who gets the answer, if not just sender
 }
 
 func (b *Bot) checkRun(ctx context.Context, sender, task, content string, opt checkOptions) (answer string, images []toolbox.Image, stopped bool, err error) {
@@ -425,7 +426,11 @@ func (b *Bot) checkRun(ctx context.Context, sender, task, content string, opt ch
 	if opt.noHistory {
 		chat.History, chat.Summary = nil, ""
 	}
-	msgs := b.prompt(sender, chat, tools, ollama.Message{Role: "user", Content: content})
+	to := opt.to
+	if len(to) == 0 {
+		to = []string{sender}
+	}
+	msgs := b.prompt(b.limitsFor(to...), chat, tools, ollama.Message{Role: "user", Content: content})
 
 	b.mu.Lock()
 	callCtx, cancel := context.WithCancel(ctx)

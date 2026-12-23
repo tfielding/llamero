@@ -30,7 +30,7 @@ import (
 const Prefix = "mesh"
 
 // DefaultMaxParts is how many messages one reply may take, by default.
-const DefaultMaxParts = 3
+const DefaultMaxParts = 5
 
 const (
 	appName       = "llamero"
@@ -105,6 +105,12 @@ func (c *Client) session() *session {
 // Limits are what a mesh message can carry: about one message of plain text, no pictures.
 func (c *Client) Limits(string) transport.Limits {
 	return transport.Limits{MaxChars: MaxPartBytes, PlainText: true, NoImages: true}
+}
+
+// Fits reports whether Send would send text (not Markdown) whole, without cutting it.
+func (c *Client) Fits(_, text string) bool {
+	_, wasCut := split(compact(text), "", MaxPartBytes, c.maxParts)
+	return !wasCut
 }
 
 // Listen connects to the node and calls handle for every direct text message it receives, until
@@ -243,14 +249,16 @@ func (c *Client) Send(ctx context.Context, recipient, text string, markdown bool
 	} else {
 		text = compact(text)
 	}
-	if n := len(attachments); n > 0 {
-		note := fmt.Sprintf("(%d pictures not sent over the mesh)", n)
-		if n == 1 {
-			note = "(1 picture not sent over the mesh)"
-		}
-		text = strings.TrimSpace(text + "\n" + note)
+	note := ""
+	if n := len(attachments); n == 1 {
+		note = "(1 picture not sent over the mesh)"
+	} else if n > 1 {
+		note = fmt.Sprintf("(%d pictures not sent over the mesh)", n)
 	}
-	parts := split(text, MaxPartBytes, c.maxParts)
+	parts, wasCut := split(text, note, MaxPartBytes, c.maxParts)
+	if wasCut {
+		slog.Info("meshcore: reply cut to fit", "to", mask.Mask(recipient), "bytes", len(text), "parts", len(parts))
+	}
 	if len(parts) == 0 {
 		return nil
 	}
