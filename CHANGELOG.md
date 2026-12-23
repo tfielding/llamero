@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - A save that failed (a chat, a schedule, the hook state) could leave a `.tmp` file behind in
   `data/`. It's removed now, and the saved file is left as it was.
+- A hook or schedule with `only_if` stays quiet when the model says "Nothing to report." in plain
+  words, or explains first and ends with it on its own line. Before, that was sent as an alert,
+  with any picture the model had looked at.
 
 ## [0.4.0] - 2026-11-29
 

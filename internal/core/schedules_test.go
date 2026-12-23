@@ -392,9 +392,52 @@ func TestNothingToReport(t *testing.T) {
 		"**NOTHING_TO_REPORT**\n\nOnly a delivery van passed by on the street, nobody came to the door.":               true,
 		"The garage door is open. (not NOTHING_TO_REPORT, it's been open for an hour and you should check it)":         false,
 		"All quiet": false,
+
+		// In plain words, as the whole answer or before a break.
+		"Nothing to report": true, "Nothing to report.": true, "**Nothing to report.**": true, "NOTHING TO REPORT": true,
+		"_nothing to report_": true, "# Nothing to report\n": true, "\"Nothing to report.\"": true,
+		"Nothing to report. Only a car.":                                          true,
+		"**Nothing to report**: only a car.":                                      true,
+		"Nothing to report - only a car.":                                         true,
+		"Nothing to report — only a car.":                                         true,
+		"Nothing to report (only a car).":                                         true,
+		"Nothing to report\nOnly a car.":                                          true,
+		"Nothing to report\r\n\r\nOnly a car.":                                    true,
+		"Nothing to report except a person at the garage door.":                   false,
+		"Nothing to report, but a person is at the garage door.":                  false,
+		"**Nothing to report** except a person at the garage door.":               false,
+		"There is a person at the door, so this is not a nothing to report case.": false,
+
+		// As the last line, after an explanation.
+		"The picture shows a car driving along the street, and nobody is at the door.\n\nNOTHING_TO_REPORT":        true,
+		"The picture shows a car driving along the street, and nobody is at the door.\n\n**Nothing to report.**\n": true,
+		"The picture shows a person at the door, so the answer is not\nNOTHING_TO_REPORT this time, go and look.":  false,
+		"A person is at the garage door. Apart from that there is nothing to report":                               false,
 	} {
 		if got := nothing(in); got != want {
 			t.Errorf("nothing(%q) = %v", in, got)
+		}
+	}
+}
+
+func TestNothingReason(t *testing.T) {
+	for in, want := range map[string]string{
+		"NOTHING_TO_REPORT":                                     "",
+		"NOTHING_TO_REPORT Only a car.":                         "Only a car",
+		"**NOTHING_TO_REPORT**\n\nOnly a car.":                  "Only a car",
+		"Nothing to report.":                                    "",
+		"**Nothing to report.**":                                "",
+		"Nothing to report. Only a car.":                        "Only a car",
+		"**Nothing to report**: only a car.":                    "only a car",
+		"Nothing to report — only a car.":                       "only a car",
+		"Nothing to report (only a car).":                       "only a car",
+		"Nothing to report\n\nOnly a car.":                      "Only a car",
+		"Only a car.\nNobody at the door.\n\nNOTHING_TO_REPORT": "Only a car. Nobody at the door",
+		"Only a car.\n\n**Nothing to report.**":                 "Only a car",
+		"Nothing to report. Only a car.\nNothing to report.":    "Only a car",
+	} {
+		if got := nothingReason(in); got != want {
+			t.Errorf("nothingReason(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

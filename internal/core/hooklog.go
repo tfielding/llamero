@@ -92,13 +92,27 @@ func firstEvent(run *hookRun) string {
 	return s
 }
 
-// nothingReason is the reason the model gave after NOTHING_TO_REPORT, if any.
+// nothingReason is the reason the model gave with NOTHING_TO_REPORT (or the same in plain words),
+// if any: what comes after it, or before it when it's the last line.
 func nothingReason(answer string) string {
-	a := strings.TrimSpace(strings.Trim(strings.TrimSpace(answer), "`*_\"'"))
-	if i := strings.Index(strings.ToUpper(a), nothingToReport); i >= 0 {
+	a := answer
+	if loc := nothingEnd.FindStringIndex(a); loc != nil {
+		a = a[:loc[0]]
+	}
+	if m := nothingStart.FindStringSubmatchIndex(a); m != nil {
+		a = a[m[3]:]
+	} else if i := strings.Index(strings.ToUpper(a), nothingToReport); i >= 0 {
 		a = a[i+len(nothingToReport):]
 	}
-	return shorten(oneLine(strings.Trim(a, "`*_.:;,-–— \"'")), hookLogReason)
+	const around = "`*_.:;,-–— \"'“”‘’"
+	a = strings.Trim(oneLine(a), around)
+	// "(only a car)": the brackets are around the whole reason, and /hooks adds its own.
+	for _, br := range []string{"()", "[]"} {
+		if strings.HasPrefix(a, br[:1]) && strings.Index(a, br[1:]) == len(a)-1 {
+			a = strings.Trim(a[1:len(a)-1], around)
+		}
+	}
+	return shorten(a, hookLogReason)
 }
 
 // hooksCommand answers /hooks.

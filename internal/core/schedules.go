@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -508,11 +509,23 @@ func scheduledTask(it schedule.Item, when string) string {
 	return sb.String()
 }
 
+// Models also say it in plain words, or explain first and conclude with it. Both patterns take
+// NOTHING_TO_REPORT or "nothing to report" in any case, with Markdown or quotes around it (\x60
+// is a backtick).
+var (
+	// nothingStart matches an answer that starts with it (group 1) and then ends or breaks off.
+	// Words right after it, or a comma, may be the exception that has to be reported.
+	nothingStart = regexp.MustCompile(`(?i)^([\s\x60*_~#>"'“‘-]*nothing[ \t_]+to[ \t_]+report)[ \t\x60*_~"'”’]*(?:$|[.:(\[–—\r\n-])`)
+	// nothingEnd matches a last line that says only that.
+	nothingEnd = regexp.MustCompile(`(?i)(?:^|[\r\n])[\s\x60*_~#>"'“‘-]*nothing[ \t_]+to[ \t_]+report[\s\x60*_~"'”’.]*$`)
+)
+
 // nothing reports whether the model answered that there's nothing to report.
 func nothing(answer string) bool {
 	a := strings.Trim(strings.TrimSpace(answer), "`*_. \"'")
 	up := strings.ToUpper(a)
-	return strings.HasPrefix(up, nothingToReport) || (len(a) < 60 && strings.Contains(up, nothingToReport))
+	return strings.HasPrefix(up, nothingToReport) || (len(a) < 60 && strings.Contains(up, nothingToReport)) ||
+		nothingStart.MatchString(answer) || nothingEnd.MatchString(answer)
 }
 
 // wakeQuietly wakes the Ollama machine without messaging the user, and waits for it.

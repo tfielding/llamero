@@ -204,6 +204,23 @@ func TestHookOnlyIfWithPictures(t *testing.T) {
 	}
 }
 
+func TestHookOnlyIfPlainWordsWithPicture(t *testing.T) {
+	// "Nothing to report." in plain words keeps the message and its picture back too.
+	b, m, l, ft := setupHooks(t, Hook{Name: "door", Task: "Check the door.", OnlyIf: "a person is at the door"})
+	ft.out = []toolbox.Image{{MIME: "image/jpeg", Data: []byte("jpg")}}
+	l.toolCall, l.answer = call("get_state", map[string]any{"name": "front_door"}), "Nothing to report."
+	b.Hook(b.ctx, "door", "car on front_door", "")
+	expectSilence(t, m)
+	if ft.called() != 1 {
+		t.Fatalf("snapshot tool called %d times", ft.called())
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.attached) != 0 {
+		t.Errorf("attached: %v", m.attached)
+	}
+}
+
 func TestHookCooldown(t *testing.T) {
 	b, m, l, _ := setupHooks(t, Hook{Name: "cams", Task: "Check it.", Cooldown: 300 * time.Millisecond})
 	l.answer = "Someone is there."
