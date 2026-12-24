@@ -11,6 +11,7 @@ package meshcore
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -38,7 +39,8 @@ const (
 	replyTimeout  = 15 * time.Second // for the node (or the proxy) to answer a command
 	syncEvery     = 5 * time.Minute  // look for messages even without a push, in case one was missed
 	maxSync       = 50               // messages fetched per sync at most
-	sendAttempts  = 3                // tries per part before giving up on its delivery ack
+	sendAttempts  = 4                // tries per part before giving up on its delivery ack
+	routeAttempts = 2                // of those, tries on a known route before flooding instead
 	maxAckWait    = time.Minute
 	dedupFor      = 10 * time.Minute // a message seen again this soon (a retry) isn't answered twice
 	maxBackoff    = time.Minute
@@ -64,6 +66,7 @@ type Client struct {
 	lastErr   error
 	sess      *session
 	seen      map[string]time.Time // recent messages, to answer each once
+	keys      map[string][]byte    // contacts' full public keys, by hex prefix
 
 	sendMu sync.Mutex // one reply goes out at a time: parts stay in order and airtime is shared fairly
 }
@@ -77,7 +80,7 @@ func New(addr string, maxParts int) *Client {
 	d := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	return &Client{addr: addr, maxParts: maxParts, dial: func(ctx context.Context, addr string) (net.Conn, error) {
 		return d.DialContext(ctx, "tcp", addr)
-	}, now: time.Now, seen: map[string]time.Time{}}
+	}, now: time.Now, seen: map[string]time.Time{}, keys: map[string][]byte{}}
 }
 
 // Status reports whether the node is connected, since when, and why it last failed.
@@ -280,7 +283,9 @@ func (c *Client) Send(ctx context.Context, recipient, text string, markdown bool
 }
 
 // sendPart sends one message and waits for its delivery ack, trying again (same timestamp, next
-// attempt number, so the recipient can tell it's a retry) when none comes.
+// attempt number, so the recipient can tell it's a retry) when none comes. The node keeps using
+// the route it knows even when it stopped working (someone moved, a repeater went away), so after
+// routeAttempts tries on it the route is dropped: the next try is flooded, which finds a new one.
 func (c *Client) sendPart(ctx context.Context, s *session, dst []byte, text string) error {
 	ts := uint32(c.now().Unix())
 	var lastErr error
@@ -305,8 +310,67 @@ func (c *Client) sendPart(ctx context.Context, s *session, dst []byte, text stri
 		if attempt+1 < sendAttempts {
 			slog.Info("meshcore: no delivery ack, trying again", "attempt", attempt+1, "flood", sent.Flood)
 		}
+		if attempt+1 == routeAttempts && !sent.Flood {
+			if err := c.dropRoute(ctx, s, dst); err != nil {
+				slog.Warn("meshcore: couldn't drop the route that isn't working", "to", mask.Mask(hex.EncodeToString(dst)), "err", err)
+			} else {
+				slog.Info("meshcore: dropped the route that isn't working, flooding instead", "to", mask.Mask(hex.EncodeToString(dst)))
+			}
+		}
 	}
 	return lastErr
+}
+
+// dropRoute has the node forget its route to the contact whose public key starts with dst.
+func (c *Client) dropRoute(ctx context.Context, s *session, dst []byte) error {
+	key, err := c.contactKey(ctx, s, dst)
+	if err != nil {
+		return err
+	}
+	reply, err := s.command(ctx, resetPath(key))
+	if err != nil {
+		return err
+	}
+	if code(reply) != respOK {
+		return fmt.Errorf("unexpected answer to reset path (code 0x%02x)", code(reply))
+	}
+	return nil
+}
+
+// contactKey is the full public key starting with dst, from the node's contacts: unlike sending,
+// resetting a route needs all of it.
+func (c *Client) contactKey(ctx context.Context, s *session, dst []byte) ([]byte, error) {
+	prefix := hex.EncodeToString(dst)
+	c.mu.Lock()
+	key := c.keys[prefix]
+	c.mu.Unlock()
+	if key != nil {
+		return key, nil
+	}
+	err := s.commandEach(ctx, []byte{cmdGetContacts}, func(p []byte) (bool, error) {
+		switch code(p) {
+		case respContactsStart:
+			return false, nil
+		case respContact:
+			if len(p) >= 1+pubKeyLen && bytes.HasPrefix(p[1:], dst) {
+				key = bytes.Clone(p[1 : 1+pubKeyLen])
+			}
+			return false, nil
+		case respContactsEnd:
+			return true, nil
+		}
+		return true, fmt.Errorf("unexpected answer to get contacts (code 0x%02x)", code(p))
+	})
+	if err != nil {
+		return nil, err
+	}
+	if key == nil {
+		return nil, errors.New("not in the node's contacts")
+	}
+	c.mu.Lock()
+	c.keys[prefix] = key
+	c.mu.Unlock()
+	return key, nil
 }
 
 // Typing does nothing: MeshCore has no typing indicator.
@@ -338,7 +402,8 @@ type session struct {
 }
 
 func newSession(conn net.Conn) *session {
-	return &session{conn: conn, r: bufio.NewReader(conn), replies: make(chan []byte, 16),
+	return &session{conn: conn, r: bufio.NewReader(conn),
+		replies: make(chan []byte, 1024), // room for a long contact list
 		waiting: make(chan struct{}, 1), done: make(chan struct{}),
 		acks: map[[4]byte]chan struct{}{}, early: map[[4]byte]time.Time{}}
 }
@@ -387,7 +452,17 @@ func (s *session) read() {
 }
 
 // command sends payload and returns the answer.
-func (s *session) command(ctx context.Context, payload []byte) ([]byte, error) {
+func (s *session) command(ctx context.Context, payload []byte) (reply []byte, err error) {
+	err = s.commandEach(ctx, payload, func(p []byte) (bool, error) {
+		reply = p
+		return true, nil
+	})
+	return reply, err
+}
+
+// commandEach sends payload and calls each for every frame of the answer, until it reports that
+// was the last one or returns an error. No other command is sent meanwhile.
+func (s *session) commandEach(ctx context.Context, payload []byte, each func([]byte) (last bool, err error)) error {
 	s.cmd.Lock()
 	defer s.cmd.Unlock()
 	for len(s.replies) > 0 { // stale answers (to a command that timed out) would be taken for this one's
@@ -398,22 +473,27 @@ func (s *session) command(ctx context.Context, payload []byte) ([]byte, error) {
 	err := writeFrame(s.conn, payload)
 	s.wmu.Unlock()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	t := time.NewTimer(replyTimeout)
 	defer t.Stop()
-	select {
-	case p := <-s.replies:
-		return p, nil
-	case <-s.done:
-		if err := s.err(); err != nil {
-			return nil, err
+	for {
+		select {
+		case p := <-s.replies:
+			if last, err := each(p); last || err != nil {
+				return err
+			}
+			t.Reset(replyTimeout)
+		case <-s.done:
+			if err := s.err(); err != nil {
+				return err
+			}
+			return errors.New("connection closed")
+		case <-t.C:
+			return errors.New("the node didn't answer (is it on, and connected to the proxy?)")
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		return nil, errors.New("connection closed")
-	case <-t.C:
-		return nil, errors.New("the node didn't answer (is it on, and connected to the proxy?)")
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 

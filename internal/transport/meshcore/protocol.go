@@ -22,18 +22,24 @@ import (
 const (
 	cmdAppStart     = 0x01
 	cmdSendTxtMsg   = 0x02
+	cmdGetContacts  = 0x04
 	cmdSyncNextMsg  = 0x0A
+	cmdResetPath    = 0x0D
 	cmdDeviceQuery  = 0x16
 	appProtocolVer  = 3 // asks for the V3 message frames (with SNR)
 	txtTypePlain    = 0x00
 	maxFrame        = 300 // what the node sends at most; longer means the stream is out of step
 	pubKeyPrefixLen = 6   // a sender is named by the first 6 bytes of its public key
+	pubKeyLen       = 32
 )
 
 // Responses and pushes.
 const (
 	respOK              = 0x00
 	respErr             = 0x01
+	respContactsStart   = 0x02
+	respContact         = 0x03
+	respContactsEnd     = 0x04
 	respSelfInfo        = 0x05
 	respMsgSent         = 0x06
 	respContactMsg      = 0x07
@@ -120,6 +126,12 @@ func sendTxt(dst []byte, text string, attempt byte, timestamp uint32) []byte {
 	binary.LittleEndian.PutUint32(p[3:], timestamp)
 	p = append(p, dst[:pubKeyPrefixLen]...)
 	return append(p, text...)
+}
+
+// resetPath has the node forget its route to the contact with this public key, so the next
+// message to it is flooded and a new route is learned.
+func resetPath(key []byte) []byte {
+	return append([]byte{cmdResetPath}, key...)
 }
 
 // msgSent is the node's answer to sendTxt: the ack it expects back, and how long to wait for it.

@@ -167,7 +167,8 @@ transports:
   another app.
 - A hook that goes to people on the mesh and on other apps gets one answer of normal length, cut
   for the mesh if need be. It's only written short when everyone who gets it is on the mesh.
-- Each part waits for its delivery ack and is sent again (up to 3 times) without one.
+- Each part waits for its delivery ack and is sent again without one, up to 4 tries. If the route
+  the node knows doesn't work twice, it's dropped and the message is flooded, which finds a new one.
 - No typing indicator or reaction: MeshCore has neither. Channel messages are ignored; the bot
   answers direct messages only, as on the other apps.
 - Inside Llamero, MeshCore people are `mesh:<key>`, e.g. in a hook's `to:`. A hook without

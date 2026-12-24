@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format follows
   can for a numberless account set up by its UUID.
 
 ### Fixed
+- MeshCore: replies got lost when the node's route to someone had stopped working, e.g. after they
+  moved: every try used the same route. After two tries without a delivery ack, Llamero now has
+  the node drop the route and floods the message, which also finds a new route.
 - A save that failed (a chat, a schedule, the hook state) could leave a `.tmp` file behind in
   `data/`. It's removed now, and the saved file is left as it was.
 - A hook or schedule with `only_if` stays quiet when the model says "Nothing to report." in plain

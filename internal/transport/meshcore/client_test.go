@@ -29,6 +29,9 @@ type fakeNode struct {
 	sent      [][]byte // SEND_TXT_MSG payloads received
 	dropAcks  int      // acks not sent for this many sends
 	refuse    byte     // answer sends with this error code (0 = don't)
+	contacts  [][]byte // public keys the node knows
+	deadRoute bool     // it has a route that doesn't work: no acks until it's reset
+	resets    [][]byte // public keys whose route was reset
 	nextAck   uint32
 	connects  int
 	commandsN int
@@ -128,7 +131,7 @@ func (n *fakeNode) handle(conn net.Conn) {
 		case cmdSendTxtMsg:
 			n.mu.Lock()
 			n.sent = append(n.sent, p)
-			refuse, drop := n.refuse, n.dropAcks > 0
+			refuse, drop, dead := n.refuse, n.dropAcks > 0, n.deadRoute
 			if drop {
 				n.dropAcks--
 			}
@@ -140,14 +143,32 @@ func (n *fakeNode) handle(conn net.Conn) {
 				continue
 			}
 			sent := []byte{respMsgSent, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+			if !dead {
+				sent[1] = 1 // flooded
+			}
 			binary.LittleEndian.PutUint32(sent[2:], ack)
 			binary.LittleEndian.PutUint32(sent[6:], 100) // ms
 			n.write(conn, sent)
-			if !drop {
+			if !drop && !dead {
 				a := []byte{pushAck, 0, 0, 0, 0, 0x10, 0, 0, 0}
 				binary.LittleEndian.PutUint32(a[1:], ack)
 				n.write(conn, a)
 			}
+		case cmdGetContacts:
+			n.mu.Lock()
+			contacts := n.contacts
+			n.mu.Unlock()
+			n.write(conn, []byte{respContactsStart, byte(len(contacts)), 0, 0, 0})
+			for _, key := range contacts {
+				n.write(conn, append(append([]byte{respContact}, key...), make([]byte, 115)...))
+			}
+			n.write(conn, []byte{respContactsEnd, 0, 0, 0, 0})
+		case cmdResetPath:
+			n.mu.Lock()
+			n.resets = append(n.resets, p[1:])
+			n.deadRoute = false
+			n.mu.Unlock()
+			n.write(conn, []byte{respOK})
 		default:
 			n.write(conn, []byte{respErr, 1})
 		}
@@ -343,6 +364,52 @@ func TestSendGivesUpWithoutAck(t *testing.T) {
 	}
 	if got := len(n.sends()); got != sendAttempts {
 		t.Errorf("tried %d times, want %d", got, sendAttempts)
+	}
+}
+
+func TestSendFloodsWhenRouteIsDead(t *testing.T) {
+	n := newFakeNode(t)
+	n.deadRoute = true
+	key := append([]byte{0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6}, bytesOf(0x07, 26)...)
+	for i := range 300 { // a long contact list
+		n.contacts = append(n.contacts, bytesOf(byte(i%100), 32))
+	}
+	n.contacts = append(n.contacts, key, bytesOf(0xEE, 32))
+	c := New(n.addr(), 3)
+	listening(t, c)
+
+	for i := range 2 { // the second time, the key is remembered
+		n.mu.Lock()
+		n.deadRoute, n.sent, n.resets = true, nil, nil
+		if i == 1 {
+			n.contacts = nil
+		}
+		n.mu.Unlock()
+		if err := c.Send(context.Background(), "a1b2c3d4e5f6", "hello", false, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(n.sends()); got != routeAttempts+1 {
+			t.Errorf("sent %d times, want %d on the dead route and one flooded", got, routeAttempts)
+		}
+		n.mu.Lock()
+		if len(n.resets) != 1 || string(n.resets[0]) != string(key) {
+			t.Errorf("reset routes to %x, want only %x", n.resets, key)
+		}
+		n.mu.Unlock()
+	}
+}
+
+func TestSendToUnknownContactOnDeadRoute(t *testing.T) {
+	// The route can't be dropped without the full key: it's still tried to the end.
+	n := newFakeNode(t)
+	n.deadRoute = true
+	c := New(n.addr(), 3)
+	listening(t, c)
+	if err := c.Send(context.Background(), "a1b2c3d4e5f6", "hello", false, nil); err == nil || !strings.Contains(err.Error(), "no delivery ack") {
+		t.Fatalf("got %v, want no delivery ack", err)
+	}
+	if got := len(n.sends()); got != sendAttempts || len(n.resets) != 0 {
+		t.Errorf("sent %d times, %d resets", got, len(n.resets))
 	}
 }
 
