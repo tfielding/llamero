@@ -556,6 +556,19 @@ func replies(t *testing.T, m *fakeMsg, n int) []string {
 	return out
 }
 
+// waitMissed waits until n runs are kept for /hooks replay: a run is recorded just after its
+// unchecked message is sent, so a test that has seen the message can still be early.
+func waitMissed(t *testing.T, b testBot, n int) {
+	t.Helper()
+	for range 100 {
+		if b.missedCount() == n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%d missed runs, want %d", b.missedCount(), n)
+}
+
 func TestHooksReplayMissed(t *testing.T) {
 	b, m, l, _ := setupHooks(t, Hook{Name: "door", Task: "Check the door.", Cooldown: time.Hour})
 	b.opt.Location = time.UTC
@@ -564,6 +577,7 @@ func TestHooksReplayMissed(t *testing.T) {
 	if got := reply(t, m); got != "🔔 door (not checked: Ollama is unreachable)\n\nperson on front_door" {
 		t.Fatalf("got %q", got)
 	}
+	waitMissed(t, b, 1)
 	b.Handle(dm(me, "/hooks"))
 	if got := reply(t, m); !strings.Contains(got, "\n1 run went out unchecked: /hooks replay checks it now and sends what it finds.") {
 		t.Fatalf("/hooks:\n%s", got)
@@ -602,6 +616,7 @@ func TestHooksReplayMissed(t *testing.T) {
 	if got := reply(t, m); !strings.HasPrefix(got, "Nothing went out unchecked.") {
 		t.Fatalf("nothing left: %q", got)
 	}
+	waitHookLog(t, b, 3) // sent unchecked, recheck failed, rechecked: logged after the message is sent
 	b.Handle(dm(me, "/hooks"))
 	if got := reply(t, m); !strings.Contains(got, "door [front_door]: rechecked: sent") || strings.Contains(got, "went out unchecked:") {
 		t.Fatalf("/hooks after the retry:\n%s", got)
@@ -613,6 +628,7 @@ func TestHooksReplayMissedNothingToReport(t *testing.T) {
 	l.pingErr = errors.New("connection refused")
 	b.Hook(b.ctx, "door", "motion on front_door", "")
 	reply(t, m)
+	waitMissed(t, b, 1)
 	l.mu.Lock()
 	l.pingErr, l.answer = nil, nothingToReport+" Just the wind."
 	l.mu.Unlock()
